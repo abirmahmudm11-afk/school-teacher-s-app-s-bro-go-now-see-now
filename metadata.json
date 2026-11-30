@@ -1,0 +1,6 @@
+{
+  "name": "স্কুল ম্যানেজ",
+  "description": "বাংলাদেশ স্কুল ম্যানেজমেন্ট অ্যাপ — অ্যাডমিন, প্রধান শিক্ষক, অফিস, হিসাবরক্ষক ও শিক্ষকদের জন্য বাংলা UI/UX ডিজাইন",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

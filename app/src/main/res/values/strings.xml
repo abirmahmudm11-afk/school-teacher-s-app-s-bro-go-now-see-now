@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App Identity -->
+    <string name="app_name">স্কুল ম্যানেজ</string>
+    <string name="app_tagline">বাংলাদেশ স্কুল ম্যানেজমেন্ট সিস্টেম</string>
+    <string name="app_single_app_badge">একক অ্যাপ • অ্যাডমিন ও শিক্ষক</string>
+    <string name="app_parent_ready_badge">ফিউচার প্যারেন্ট অ্যাপ প্রস্তুত</string>
+
+    <!-- Authentication & Role Gateway -->
+    <string name="auth_title">অ্যাকাউন্টে প্রবেশ করুন</string>
+    <string name="auth_subtitle">অ্যাডমিন, প্রধান শিক্ষক, অফিস, হিসাবরক্ষক ও শিক্ষকদের জন্য অভিন্ন নিরাপদ লগইন</string>
+    <string name="auth_tab_credentials">পাসওয়ার্ড লগইন</string>
+    <string name="auth_tab_rbac_preview">রোল প্রিভিউ (RBAC)</string>
+    <string name="auth_identifier_label">মোবাইল নম্বর বা ইউজার আইডি</string>
+    <string name="auth_password_label">পাসওয়ার্ড</string>
+    <string name="auth_forgot_password">পাসওয়ার্ড ভুলে গেছেন?</string>
+    <string name="auth_login_cta">%1$s হিসেবে প্রবেশ করুন</string>
+    <string name="auth_recovery_title">পাসওয়ার্ড পুনরুদ্ধার</string>
+    <string name="auth_recovery_desc">নিবন্ধিত মোবাইল নম্বরে ওটিপি (OTP) পাঠানো হবে অথবা সুপার অ্যাডমিনের মাধ্যমে পাসওয়ার্ড রিসেট করা যাবে।</string>
+    <string name="auth_send_otp">ওটিপি পাঠান</string>
+    <string name="auth_cancel">বাতিল</string>
+
+    <!-- RBAC Roles -->
+    <string name="role_super_admin">সুপার অ্যাডমিন</string>
+    <string name="role_super_admin_desc">প্রতিষ্ঠান মালিক • পূর্ণ নিয়ন্ত্রণ</string>
+    <string name="role_principal">প্রধান শিক্ষক</string>
+    <string name="role_principal_desc">শিক্ষা, ফলাফল ও অনুমোদন</string>
+    <string name="role_office">অফিস সহকারী</string>
+    <string name="role_office_desc">ভর্তি, শিক্ষার্থী ও রসিদ</string>
+    <string name="role_accountant">হিসাবরক্ষক</string>
+    <string name="role_accountant_desc">বেতন আদায়, বকেয়া ও হিসাব</string>
+    <string name="role_teacher">শিক্ষক</string>
+    <string name="role_teacher_desc">নির্ধারিত শ্রেণি, হাজিরা ও নম্বর</string>
+    <string name="role_custom_staff">কাস্টম স্টাফ</string>
+    <string name="role_custom_staff_desc">নির্ধারিত অনুমোদিত অনুমতি</string>
+    <string name="role_switch_title">রোল পরিবর্তন করুন (RBAC)</string>
+
+    <!-- Bottom Navigation / Rail -->
+    <string name="nav_dashboard">ড্যাশবোর্ড</string>
+    <string name="nav_teacher_home">শিক্ষক হোম</string>
+    <string name="nav_students">শিক্ষার্থী</string>
+    <string name="nav_attendance">হাজিরা</string>
+    <string name="nav_fees">ফি ও হিসাব</string>
+    <string name="nav_marks">নম্বর এন্ট্রি</string>
+    <string name="nav_questions">প্রশ্নপত্র</string>
+    <string name="nav_more">আরও</string>
+
+    <!-- Sync & Preview Modes -->
+    <string name="status_online">অনলাইন</string>
+    <string name="status_offline">অফলাইন</string>
+    <string name="sync_banner_title">অফলাইন মোড সক্রিয় • অপেক্ষমাণ ড্রাফট: %1$sটি</string>
+    <string name="sync_banner_subtitle">ইন্টারনেট সংযোগ পেলে লোকাল Room ডাটাবেজ থেকে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে</string>
+    <string name="sync_now">সিঙ্ক করুন</string>
+    <string name="sync_queue_title">অফলাইন ও সিঙ্ক কিউ</string>
+
+    <!-- Dashboard KPIs -->
+    <string name="dashboard_summary_title">আজকের প্রাতিষ্ঠানিক সারসংক্ষেপ</string>
+    <string name="kpi_total_students">মোট শিক্ষার্থী</string>
+    <string name="kpi_today_admission">আজকের নতুন ভর্তি</string>
+    <string name="kpi_present_students">আজকের উপস্থিত শিক্ষার্থী</string>
+    <string name="kpi_absent_students">আজকের অনুপস্থিত শিক্ষার্থী</string>
+    <string name="kpi_total_teachers">মোট শিক্ষক</string>
+    <string name="kpi_present_teachers">আজকের উপস্থিত শিক্ষক</string>
+    <string name="kpi_total_due">মোট বকেয়া বেতন</string>
+    <string name="kpi_today_collection">আজকের মোট বেতন আদায়</string>
+    <string name="dashboard_live_attendance">আজকে কারা এসেছে</string>
+    <string name="dashboard_quick_actions">দ্রুত কার্যক্রম</string>
+    <string name="dashboard_analytics">পরিসংখ্যান ও বিশ্লেষণ</string>
+
+    <!-- Quick Actions -->
+    <string name="action_new_admission">নতুন ভর্তি</string>
+    <string name="action_collect_fee">বেতন নিন</string>
+    <string name="action_take_attendance">হাজিরা নিন</string>
+    <string name="action_publish_result">ফলাফল প্রকাশ</string>
+    <string name="action_question_paper">প্রশ্নপত্র বানান</string>
+    <string name="action_certificate">প্রত্যয়নপত্র তৈরি</string>
+
+    <!-- Students & Admission -->
+    <string name="students_title">শিক্ষার্থী ব্যবস্থাপনা</string>
+    <string name="students_search_hint">নাম, রোল, আইডি (SHK-...), মোবাইল বা রেজিঃ নং</string>
+    <string name="students_empty_title">কোনো শিক্ষার্থী পাওয়া যায়নি</string>
+    <string name="students_empty_desc">অন্য নাম, রোল অথবা শ্রেণি ফিল্টার পরিবর্তন করে চেষ্টা করুন।</string>
+    <string name="admission_title">৪-ধাপে নতুন ভর্তি</string>
+    <string name="admission_step_1">১. শ্রেণি নির্বাচন</string>
+    <string name="admission_step_2">২. শিক্ষার্থীর তথ্য</string>
+    <string name="admission_step_3">৩. অভিভাবকের তথ্য</string>
+    <string name="admission_step_4">৪. যাচাই ও জমা</string>
+    <string name="admission_success_title">ভর্তি সম্পন্ন হয়েছে</string>
+    <string name="student_profile_title">শিক্ষার্থীর পূর্ণ প্রোফাইল</string>
+    <string name="student_id_card_title">শিক্ষার্থী আইডি কার্ড</string>
+
+    <!-- Attendance -->
+    <string name="attendance_title">হাজিরা ব্যবস্থাপনা</string>
+    <string name="attendance_present">উপস্থিত</string>
+    <string name="attendance_absent">অনুপস্থিত</string>
+    <string name="attendance_late">দেরিতে</string>
+    <string name="attendance_mark_all_present">সবাই উপস্থিত</string>
+    <string name="attendance_mark_all_absent">সবাই অনুপস্থিত</string>
+    <string name="attendance_save">হাজিরা সংরক্ষণ করুন</string>
+
+    <!-- Fees & Receipts -->
+    <string name="fees_title">ম্যানুয়াল বেতন ও হিসাব</string>
+    <string name="fees_subtitle">নগদ, ম্যানুয়াল বিকাশ ও নগদ লেনদেন (অনলাইন গেটওয়ে ব্যতীত)</string>
+    <string name="fees_collect_cta">পেমেন্ট সংরক্ষণ ও রসিদ তৈরি</string>
+    <string name="receipt_title">টাকা আদায়ের অফিশিয়াল রসিদ</string>
+
+    <!-- Exams, Results, Questions, Certificates -->
+    <string name="marks_title">বিষয়ভিত্তিক নম্বর এন্ট্রি</string>
+    <string name="results_title">ফলাফল প্রকাশ ও মার্কশিট</string>
+    <string name="results_publish_cta">ফলাফল প্রকাশ করুন</string>
+    <string name="questions_title">প্রশ্নপত্র জেনারেটর</string>
+    <string name="certificates_title">প্রত্যয়নপত্র ও সনদ</string>
+    <string name="notices_title">নোটিশ বোর্ড ও এসএমএস</string>
+    <string name="reports_title">রিপোর্ট ও এক্সপোর্ট কেন্দ্র</string>
+    <string name="settings_title">প্রতিষ্ঠান সেটিংস ও অনুমতি</string>
+    <string name="teachers_title">শিক্ষক ব্যবস্থাপনা</string>
+    <string name="routine_title">শ্রেণি, শাখা ও রুটিন</string>
+
+    <!-- Common Actions -->
+    <string name="btn_preview">প্রিভিউ</string>
+    <string name="btn_pdf">PDF</string>
+    <string name="btn_print">প্রিন্ট</string>
+    <string name="btn_save">সংরক্ষণ</string>
+    <string name="btn_close">বন্ধ করুন</string>
+    <string name="btn_logout">লগআউট</string>
+    <string name="rbac_access_denied">এই মডিউলে প্রবেশের অনুমতি আপনার রোলের জন্য নির্ধারিত নয়</string>
+</resources>
