@@ -13,6 +13,8 @@ data class SchoolEntity(
     val schoolId: String,
     @ColumnInfo(name = "name_bn")
     val nameBn: String,
+    @ColumnInfo(name = "institution_type")
+    val institutionType: String = "স্কুল",
     @ColumnInfo(name = "eiin")
     val eiin: String,
     @ColumnInfo(name = "address_bn")
@@ -23,6 +25,8 @@ data class SchoolEntity(
     val principalName: String,
     @ColumnInfo(name = "academic_year")
     val academicYear: String,
+    @ColumnInfo(name = "logo_path")
+    val logoPath: String? = null,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -89,6 +93,10 @@ data class StudentEntity(
     val schoolId: String,
     @ColumnInfo(name = "registration_number")
     val registrationNumber: String,
+    @ColumnInfo(name = "abedon_number")
+    val abedonNumber: String = "",
+    @ColumnInfo(name = "abedon_pin")
+    val abedonPin: String = "",
     @ColumnInfo(name = "name_bn")
     val nameBn: String,
     @ColumnInfo(name = "roll")
@@ -133,10 +141,18 @@ data class StudentEntity(
     val paidThisMonth: Int,
     @ColumnInfo(name = "total_due")
     val totalDue: Int,
+    @ColumnInfo(name = "advance_balance")
+    val advanceBalance: Int = 0,
+    @ColumnInfo(name = "waiver_amount")
+    val waiverAmount: Int = 0,
     @ColumnInfo(name = "status")
     val status: String,
+    @ColumnInfo(name = "admission_date_bn")
+    val admissionDateBn: String = "",
     @ColumnInfo(name = "photo_path")
     val photoPath: String? = null,
+    @ColumnInfo(name = "birth_cert_photo_path")
+    val birthCertPhotoPath: String? = null,
     @ColumnInfo(name = "sync_state")
     val syncState: String = "SYNCED"
 )
@@ -152,6 +168,10 @@ data class TeacherEntity(
     val subjectBn: String,
     @ColumnInfo(name = "mobile")
     val mobile: String,
+    @ColumnInfo(name = "email")
+    val email: String = "",
+    @ColumnInfo(name = "address")
+    val address: String = "",
     @ColumnInfo(name = "assigned_classes_csv")
     val assignedClassesCsv: String,
     @ColumnInfo(name = "attendance_percent")
@@ -193,8 +213,35 @@ data class RoutineSlotEntity(
     val subject: String,
     @ColumnInfo(name = "teacher_name")
     val teacherName: String,
+    @ColumnInfo(name = "room_no")
+    val roomNo: String = "",
     @ColumnInfo(name = "has_conflict")
     val hasConflict: Boolean
+)
+
+@Entity(tableName = "exams")
+data class ExamEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "exam_id")
+    val examId: String,
+    @ColumnInfo(name = "exam_name")
+    val examName: String,
+    @ColumnInfo(name = "exam_type")
+    val examType: String,
+    @ColumnInfo(name = "academic_year")
+    val academicYear: String,
+    @ColumnInfo(name = "class_name")
+    val className: String,
+    @ColumnInfo(name = "exam_date_bn")
+    val examDateBn: String,
+    @ColumnInfo(name = "status")
+    val status: String,
+    @ColumnInfo(name = "result_link")
+    val resultLink: String,
+    @ColumnInfo(name = "link_active")
+    val linkActive: Boolean = true,
+    @ColumnInfo(name = "created_at_ms")
+    val createdAtMs: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "fee_receipts")
@@ -220,6 +267,10 @@ data class FeeReceiptEntity(
     val paidAmount: Int,
     @ColumnInfo(name = "remaining_due")
     val remainingDue: Int,
+    @ColumnInfo(name = "waiver_amount")
+    val waiverAmount: Int = 0,
+    @ColumnInfo(name = "transaction_id")
+    val transactionId: String = "",
     @ColumnInfo(name = "method")
     val method: String,
     @ColumnInfo(name = "date_bn")
@@ -287,6 +338,22 @@ data class QuestionEntity(
     val marks: Int,
     @ColumnInfo(name = "board_ref")
     val boardRef: String,
+    @ColumnInfo(name = "subject_bn")
+    val subjectBn: String = "",
+    @ColumnInfo(name = "class_name")
+    val className: String = "",
+    @ColumnInfo(name = "board_name")
+    val boardName: String = "",
+    @ColumnInfo(name = "year_bn")
+    val yearBn: String = "২০২৬",
+    @ColumnInfo(name = "option_a")
+    val optionA: String = "",
+    @ColumnInfo(name = "option_b")
+    val optionB: String = "",
+    @ColumnInfo(name = "option_c")
+    val optionC: String = "",
+    @ColumnInfo(name = "option_d")
+    val optionD: String = "",
     @ColumnInfo(name = "sort_order")
     val sortOrder: Int
 )
@@ -306,6 +373,8 @@ data class CertificateEntity(
     val className: String,
     @ColumnInfo(name = "date_bn")
     val dateBn: String,
+    @ColumnInfo(name = "purpose_bn")
+    val purposeBn: String = "",
     @ColumnInfo(name = "created_at_ms")
     val createdAtMs: Long = System.currentTimeMillis()
 )
@@ -325,6 +394,8 @@ data class NoticeEntity(
     val dateBn: String,
     @ColumnInfo(name = "has_attachment")
     val hasAttachment: Boolean,
+    @ColumnInfo(name = "is_pinned")
+    val isPinned: Boolean = false,
     @ColumnInfo(name = "created_at_ms")
     val createdAtMs: Long = System.currentTimeMillis()
 )
@@ -338,6 +409,8 @@ data class SmsLogEntity(
     val templateBn: String,
     @ColumnInfo(name = "recipient_bn")
     val recipientBn: String,
+    @ColumnInfo(name = "message_body")
+    val messageBody: String = "",
     @ColumnInfo(name = "count")
     val count: Int,
     @ColumnInfo(name = "status_bn")

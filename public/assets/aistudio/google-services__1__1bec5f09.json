@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "416657802858",
+    "project_id": "school-connect-3deaf",
+    "storage_bucket": "school-connect-3deaf.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:416657802858:android:78aa81e9a520aabae7ac13",
+        "android_client_info": {
+          "package_name": "bd.schoolmanage.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "416657802858-7fa9nsouq6o9ci3mc9qm7h2or25e45g2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBSPqthPMhcD2d4TeJzVrY7A1iR2jEpBiU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "416657802858-7fa9nsouq6o9ci3mc9qm7h2or25e45g2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:416657802858:android:5b1d9cd39101a390e7ac13",
+        "android_client_info": {
+          "package_name": "com.schollconnect.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "416657802858-7fa9nsouq6o9ci3mc9qm7h2or25e45g2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBSPqthPMhcD2d4TeJzVrY7A1iR2jEpBiU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "416657802858-7fa9nsouq6o9ci3mc9qm7h2or25e45g2.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

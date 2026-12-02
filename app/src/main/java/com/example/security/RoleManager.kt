@@ -1,19 +1,24 @@
 package com.example.security
 
+import com.example.model.FirestoreUserRole
 import com.example.model.MainTab
 import com.example.model.SubScreen
 import com.example.model.UserRole
 
 /**
  * Role-Based Access Control (RBAC) permissions for the Bangladesh School Management App.
- * Enforces conditional dashboard routing, navigation tabs, and sensitive action guards.
+ * Distinguishes Admin, Teacher, and Student capabilities and drives role-specific dashboards.
  */
 enum class RbacPermission(val labelBn: String) {
     VIEW_EXECUTIVE_DASHBOARD("অ্যাডমিন ড্যাশবোর্ড"),
     VIEW_TEACHER_DASHBOARD("শিক্ষক ড্যাশবোর্ড"),
+    VIEW_STUDENT_DASHBOARD("শিক্ষার্থী ড্যাশবোর্ড"),
     MANAGE_ADMISSIONS("ভর্তি ও অনুমোদন"),
     VIEW_ALL_STUDENTS("সকল শিক্ষার্থী তালিকা"),
     VIEW_ASSIGNED_STUDENTS("নির্ধারিত শিক্ষার্থী"),
+    VIEW_OWN_PROFILE("নিজস্ব প্রোফাইল"),
+    VIEW_OWN_RESULTS("নিজস্ব ফলাফল"),
+    VIEW_OWN_FEES("নিজস্ব বেতন ও রসিদ"),
     TAKE_STUDENT_ATTENDANCE("শিক্ষার্থী হাজিরা"),
     MANAGE_TEACHER_ATTENDANCE("শিক্ষক হাজিরা"),
     COLLECT_FEES("বেতন আদায় ও রসিদ"),
@@ -33,7 +38,8 @@ enum class RbacPermission(val labelBn: String) {
 enum class DashboardRoute {
     EXECUTIVE_DASHBOARD,
     FINANCE_DASHBOARD,
-    TEACHER_DASHBOARD
+    TEACHER_DASHBOARD,
+    STUDENT_DASHBOARD
 }
 
 object RoleManager {
@@ -44,6 +50,7 @@ object RoleManager {
     const val ROLE_ACCOUNTANT = "ACCOUNTANT"
     const val ROLE_TEACHER = "TEACHER"
     const val ROLE_CUSTOM_STAFF = "CUSTOM_STAFF"
+    const val ROLE_STUDENT = "STUDENT"
 
     private val rolePermissions: Map<UserRole, Set<RbacPermission>> = mapOf(
         UserRole.SUPER_ADMIN to RbacPermission.entries.toSet(),
@@ -95,8 +102,20 @@ object RoleManager {
             RbacPermission.ENTER_MARKS,
             RbacPermission.ISSUE_CERTIFICATES,
             RbacPermission.SEND_NOTICES_SMS
+        ),
+        UserRole.STUDENT to setOf(
+            RbacPermission.VIEW_STUDENT_DASHBOARD,
+            RbacPermission.VIEW_OWN_PROFILE,
+            RbacPermission.VIEW_OWN_RESULTS,
+            RbacPermission.VIEW_OWN_FEES
         )
     )
+
+    fun firestoreRoleFor(role: UserRole): FirestoreUserRole = when (role) {
+        UserRole.TEACHER -> FirestoreUserRole.TEACHER
+        UserRole.STUDENT -> FirestoreUserRole.STUDENT
+        else -> FirestoreUserRole.ADMIN
+    }
 
     fun roleConstantFor(role: UserRole): String = when (role) {
         UserRole.SUPER_ADMIN -> ROLE_SUPER_ADMIN
@@ -105,14 +124,16 @@ object RoleManager {
         UserRole.ACCOUNTANT -> ROLE_ACCOUNTANT
         UserRole.TEACHER -> ROLE_TEACHER
         UserRole.CUSTOM_STAFF -> ROLE_CUSTOM_STAFF
+        UserRole.STUDENT -> ROLE_STUDENT
     }
 
     fun fromRoleConstant(code: String): UserRole = when (code.uppercase()) {
-        ROLE_SUPER_ADMIN -> UserRole.SUPER_ADMIN
+        ROLE_SUPER_ADMIN, "ADMIN" -> UserRole.SUPER_ADMIN
         ROLE_PRINCIPAL -> UserRole.PRINCIPAL
         ROLE_OFFICE_ADMIN -> UserRole.OFFICE
         ROLE_ACCOUNTANT -> UserRole.ACCOUNTANT
         ROLE_TEACHER -> UserRole.TEACHER
+        ROLE_STUDENT -> UserRole.STUDENT
         else -> UserRole.CUSTOM_STAFF
     }
 
@@ -130,6 +151,7 @@ object RoleManager {
     fun dashboardRouteFor(role: UserRole): DashboardRoute = when (role) {
         UserRole.TEACHER -> DashboardRoute.TEACHER_DASHBOARD
         UserRole.ACCOUNTANT -> DashboardRoute.FINANCE_DASHBOARD
+        UserRole.STUDENT -> DashboardRoute.STUDENT_DASHBOARD
         else -> DashboardRoute.EXECUTIVE_DASHBOARD
     }
 
@@ -153,6 +175,10 @@ object RoleManager {
             MainTab.ATTENDANCE,
             MainTab.MORE
         )
+        UserRole.STUDENT -> listOf(
+            MainTab.DASHBOARD,
+            MainTab.MORE
+        )
         else -> listOf(
             MainTab.DASHBOARD,
             MainTab.STUDENTS,
@@ -163,6 +189,16 @@ object RoleManager {
     }
 
     fun canOpenSubScreen(role: UserRole, screen: SubScreen, customOverrides: Map<String, Boolean> = emptyMap()): Boolean {
+        if (role == UserRole.STUDENT) {
+            return screen in setOf(
+                SubScreen.NONE,
+                SubScreen.CLASS_ROUTINE,
+                SubScreen.RESULT_PUBLICATION,
+                SubScreen.NOTICE_SMS,
+                SubScreen.STUDENT_PROFILE,
+                SubScreen.SYNC_QUEUE
+            )
+        }
         return when (screen) {
             SubScreen.NONE, SubScreen.SYNC_QUEUE, SubScreen.NOTICE_SMS, SubScreen.CLASS_ROUTINE -> true
             SubScreen.ADMISSION_WIZARD -> hasPermission(role, RbacPermission.MANAGE_ADMISSIONS, customOverrides)

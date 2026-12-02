@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SchoolDatabase
 import com.example.data.local.UserEntity
+import com.example.data.remote.FirebaseSchoolDataSource
 import com.example.data.repository.SchoolRepository
 import com.example.model.*
 import com.example.security.RbacPermission
@@ -14,9 +15,11 @@ import com.example.util.SchoolDateUtil
 import com.example.util.SchoolDocumentEngine
 import com.example.util.SchoolMediaHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,22 +30,27 @@ fun String.toBnDigits(): String = SchoolDateUtil.toBnDigits(this)
 
 data class SchoolUiState(
     val isLoggedIn: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isDarkTheme: Boolean = false,
     val currentRole: UserRole = UserRole.SUPER_ADMIN,
+    val activeUserId: String = "",
     val activeUserName: String = "",
     val activeUserEmail: String = "",
     val currentTab: MainTab = MainTab.DASHBOARD,
     val activeSubScreen: SubScreen = SubScreen.NONE,
-    val previewMode: UiPreviewMode = UiPreviewMode.NORMAL,
     val isOffline: Boolean = false,
     val schoolProfile: SchoolProfile = SchoolProfile(),
     val cachedUsers: List<UserEntity> = emptyList(),
     val students: List<StudentRecord> = emptyList(),
     val selectedStudentId: String? = null,
+    val selectedAttendanceDateKey: String = SchoolDateUtil.todayKey(),
+    val selectedAttendanceDateLabel: String = SchoolDateUtil.todayBnFull(),
     val liveAttendanceLogs: List<LiveAttendanceLog> = emptyList(),
+    val allAttendanceRecords: List<com.example.data.local.AttendanceRecordEntity> = emptyList(),
     val studentAttendanceMap: Map<String, AttendanceStatus> = emptyMap(),
     val teachers: List<TeacherRecord> = emptyList(),
     val routineSlots: List<RoutineSlot> = emptyList(),
+    val exams: List<ExamRecord> = emptyList(),
     val receipts: List<FeeReceipt> = emptyList(),
     val latestReceipt: FeeReceipt? = null,
     val marksRows: List<MarkEntryRow> = emptyList(),
@@ -53,12 +61,16 @@ data class SchoolUiState(
     val smsLogs: List<SmsLogItem> = emptyList(),
     val syncQueue: List<SyncQueueItem> = emptyList(),
     val enabledClasses: Map<String, Boolean> = emptyMap(),
+    val classConfigs: Map<String, ClassConfig> = emptyMap(),
     val monthlyFeePerClass: Map<String, Int> = emptyMap(),
+    val admissionFeePerClass: Map<String, Int> = emptyMap(),
+    val examFeePerClass: Map<String, Int> = emptyMap(),
     val customPermissions: Map<String, Boolean> = emptyMap(),
     val activeDocumentPreview: DocumentPreviewData? = null,
     val snackbarMessage: String? = null
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SchoolUiViewModel(application: Application) : AndroidViewModel(application) {
     private val db = SchoolDatabase.getInstance(application)
     private val repository = SchoolRepository(
@@ -67,6 +79,7 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         studentDao = db.studentDao(),
         teacherDao = db.teacherDao(),
         routineDao = db.routineDao(),
+        examDao = db.examDao(),
         feeReceiptDao = db.feeReceiptDao(),
         attendanceDao = db.attendanceDao(),
         markEntryDao = db.markEntryDao(),
@@ -77,27 +90,21 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         appSettingDao = db.appSettingDao(),
         syncQueueDao = db.syncQueueDao()
     )
+    private val remoteDataSource = FirebaseSchoolDataSource(application)
 
     private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<SchoolUiState> = _uiState.asStateFlow()
+
+    private val selectedDateFlow = MutableStateFlow(SchoolDateUtil.todayKey())
+    private var attachedUserEmail: String? = null
+    private var syncStarted = false
 
     init {
         val seed = _uiState.value
         viewModelScope.launch {
             repository.ensureSeeded(
-                initialStudents = seed.students,
-                initialTeachers = seed.teachers,
-                initialRoutine = seed.routineSlots,
-                initialReceipts = seed.receipts,
-                initialMarks = seed.marksRows,
-                initialQuestions = seed.questions,
-                initialCertificates = seed.certificates,
-                initialNotices = seed.notices,
-                initialSms = seed.smsLogs,
-                initialSync = seed.syncQueue,
                 initialClasses = seed.enabledClasses,
-                initialPermissions = seed.customPermissions,
-                initialAttendance = seed.studentAttendanceMap
+                initialPermissions = seed.customPermissions
             )
         }
 
@@ -113,83 +120,99 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             repository.studentsFlow.collect { students ->
-                if (students.isNotEmpty()) {
-                    _uiState.update { cur ->
-                        val att = cur.studentAttendanceMap.toMutableMap()
-                        students.forEach { s -> if (!att.containsKey(s.id)) att[s.id] = AttendanceStatus.PRESENT }
-                        cur.copy(
-                            students = students,
-                            selectedStudentId = cur.selectedStudentId ?: students.first().id,
-                            studentAttendanceMap = att
-                        )
-                    }
+                _uiState.update { cur ->
+                    val att = cur.studentAttendanceMap.toMutableMap()
+                    students.forEach { s -> if (!att.containsKey(s.id)) att[s.id] = AttendanceStatus.PRESENT }
+                    val validSelectedId = cur.selectedStudentId?.takeIf { selId -> students.any { it.id == selId } }
+                    cur.copy(
+                        students = students,
+                        selectedStudentId = validSelectedId ?: students.firstOrNull()?.id,
+                        studentAttendanceMap = att
+                    )
                 }
             }
         }
         viewModelScope.launch {
             repository.teachersFlow.collect { teachers ->
-                if (teachers.isNotEmpty()) _uiState.update { it.copy(teachers = teachers) }
+                _uiState.update { it.copy(teachers = teachers) }
             }
         }
         viewModelScope.launch {
             repository.routineSlotsFlow.collect { slots ->
-                if (slots.isNotEmpty()) _uiState.update { it.copy(routineSlots = slots) }
+                _uiState.update { it.copy(routineSlots = slots) }
+            }
+        }
+        viewModelScope.launch {
+            repository.examsFlow.collect { exams ->
+                _uiState.update { it.copy(exams = exams) }
             }
         }
         viewModelScope.launch {
             repository.receiptsFlow.collect { receipts ->
-                if (receipts.isNotEmpty()) {
-                    _uiState.update { it.copy(receipts = receipts, latestReceipt = receipts.firstOrNull()) }
+                _uiState.update { cur ->
+                    cur.copy(
+                        receipts = receipts,
+                        latestReceipt = receipts.firstOrNull() ?: cur.latestReceipt?.takeIf { lr -> receipts.any { it.receiptNo == lr.receiptNo } }
+                    )
                 }
             }
         }
         viewModelScope.launch {
-            repository.attendanceForDateFlow(SchoolDateUtil.todayKey()).collect { records ->
-                if (records.isNotEmpty()) {
-                    _uiState.update { cur ->
-                        val map = cur.studentAttendanceMap.toMutableMap()
-                        records.forEach { r ->
-                            runCatching { AttendanceStatus.valueOf(r.status) }.getOrNull()?.let { st ->
-                                map[r.studentId] = st
-                            }
+            repository.allAttendanceRecordsFlow.collect { allRecords ->
+                _uiState.update { it.copy(allAttendanceRecords = allRecords) }
+            }
+        }
+        viewModelScope.launch {
+            selectedDateFlow.flatMapLatest { dateKey ->
+                repository.attendanceForDateFlow(dateKey)
+            }.collect { records ->
+                _uiState.update { cur ->
+                    val map = cur.students.associate { it.id to AttendanceStatus.PRESENT }.toMutableMap()
+                    records.forEach { r ->
+                        runCatching { AttendanceStatus.valueOf(r.status) }.getOrNull()?.let { st ->
+                            map[r.studentId] = st
                         }
-                        val studentsById = cur.students.associateBy { it.id }
-                        val logs = records.mapNotNull { r ->
+                    }
+                    val studentsById = cur.students.associateBy { it.id }
+                    val logs = if (cur.selectedAttendanceDateKey == SchoolDateUtil.todayKey()) {
+                        records.mapNotNull { r ->
                             val s = studentsById[r.studentId] ?: return@mapNotNull null
                             val st = runCatching { AttendanceStatus.valueOf(r.status) }.getOrDefault(AttendanceStatus.PRESENT)
                             LiveAttendanceLog(s.id, s.nameBn, s.roll, s.className, s.section, r.timeIn, st)
                         }
-                        cur.copy(
-                            studentAttendanceMap = map,
-                            liveAttendanceLogs = if (logs.isNotEmpty()) logs else cur.liveAttendanceLogs
-                        )
+                    } else {
+                        cur.liveAttendanceLogs
                     }
+                    cur.copy(
+                        studentAttendanceMap = if (map.isNotEmpty()) map else cur.studentAttendanceMap,
+                        liveAttendanceLogs = logs
+                    )
                 }
             }
         }
         viewModelScope.launch {
             repository.marksFlow.collect { marks ->
-                if (marks.isNotEmpty()) _uiState.update { it.copy(marksRows = marks) }
+                _uiState.update { it.copy(marksRows = marks) }
             }
         }
         viewModelScope.launch {
             repository.questionsFlow.collect { questions ->
-                if (questions.isNotEmpty()) _uiState.update { it.copy(questions = questions) }
+                _uiState.update { it.copy(questions = questions) }
             }
         }
         viewModelScope.launch {
             repository.certificatesFlow.collect { certs ->
-                if (certs.isNotEmpty()) _uiState.update { it.copy(certificates = certs) }
+                _uiState.update { it.copy(certificates = certs) }
             }
         }
         viewModelScope.launch {
             repository.noticesFlow.collect { notices ->
-                if (notices.isNotEmpty()) _uiState.update { it.copy(notices = notices) }
+                _uiState.update { it.copy(notices = notices) }
             }
         }
         viewModelScope.launch {
             repository.smsLogsFlow.collect { sms ->
-                if (sms.isNotEmpty()) _uiState.update { it.copy(smsLogs = sms) }
+                _uiState.update { it.copy(smsLogs = sms) }
             }
         }
         viewModelScope.launch {
@@ -197,24 +220,82 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
                 if (settings.isNotEmpty()) {
                     _uiState.update { cur ->
                         val classes = cur.enabledClasses.toMutableMap()
+                        val configs = cur.classConfigs.toMutableMap()
                         val perms = cur.customPermissions.toMutableMap()
                         val fees = cur.monthlyFeePerClass.toMutableMap()
+                        val admFees = cur.admissionFeePerClass.toMutableMap()
+                        val exFees = cur.examFeePerClass.toMutableMap()
                         var published = cur.isResultPublished
+                        var themeMode = cur.themeMode
                         var dark = cur.isDarkTheme
                         settings.forEach { (k, v) ->
                             when {
-                                k.startsWith("CLASS_") -> classes[k.removePrefix("CLASS_")] = v.toBoolean()
+                                k.startsWith("CLASS_") -> {
+                                    val cls = k.removePrefix("CLASS_")
+                                    val en = v.toBoolean()
+                                    classes[cls] = en
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    configs[cls] = existing.copy(enabled = en)
+                                }
                                 k.startsWith("PERM_") -> perms[k.removePrefix("PERM_")] = v.toBoolean()
-                                k.startsWith("FEE_") -> fees[k.removePrefix("FEE_")] = v.toIntOrNull() ?: 600
+                                k.startsWith("FEE_") -> {
+                                    val cls = k.removePrefix("FEE_")
+                                    val amt = v.toIntOrNull() ?: 600
+                                    fees[cls] = amt
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    configs[cls] = existing.copy(monthlyFee = amt)
+                                }
+                                k.startsWith("ADMFEE_") -> {
+                                    val cls = k.removePrefix("ADMFEE_")
+                                    val amt = v.toIntOrNull() ?: 2500
+                                    admFees[cls] = amt
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    configs[cls] = existing.copy(admissionFee = amt)
+                                }
+                                k.startsWith("EXAMFEE_") -> {
+                                    val cls = k.removePrefix("EXAMFEE_")
+                                    val amt = v.toIntOrNull() ?: 400
+                                    exFees[cls] = amt
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    configs[cls] = existing.copy(examFee = amt)
+                                }
+                                k.startsWith("CAP_") -> {
+                                    val cls = k.removePrefix("CAP_")
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    configs[cls] = existing.copy(capacity = v.toIntOrNull() ?: 45)
+                                }
+                                k.startsWith("SEC_") -> {
+                                    val cls = k.removePrefix("SEC_")
+                                    val secs = v.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    if (secs.isNotEmpty()) configs[cls] = existing.copy(sections = secs)
+                                }
+                                k.startsWith("SHIFT_") -> {
+                                    val cls = k.removePrefix("SHIFT_")
+                                    val existing = configs[cls] ?: ClassConfig(cls)
+                                    configs[cls] = existing.copy(shift = v)
+                                }
                                 k == "RESULT_PUBLISHED" -> published = v.toBoolean()
-                                k == "DARK_THEME" -> dark = v.toBoolean()
+                                k == "DARK_THEME" -> {
+                                    themeMode = when (v.uppercase()) {
+                                        "SYSTEM" -> AppThemeMode.SYSTEM
+                                        "TRUE", "DARK" -> AppThemeMode.DARK
+                                        "FALSE", "LIGHT" -> AppThemeMode.LIGHT
+                                        else -> AppThemeMode.SYSTEM
+                                    }
+                                    dark = themeMode == AppThemeMode.DARK
+                                }
                             }
                         }
                         cur.copy(
                             enabledClasses = classes,
+                            classConfigs = configs,
                             monthlyFeePerClass = fees,
+                            admissionFeePerClass = admFees,
+                            examFeePerClass = exFees,
                             customPermissions = perms,
                             isResultPublished = published,
+                            themeMode = themeMode,
                             isDarkTheme = dark
                         )
                     }
@@ -223,178 +304,97 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             repository.syncQueueFlow.collect { queue ->
-                if (queue.isNotEmpty()) _uiState.update { it.copy(syncQueue = queue) }
+                _uiState.update { it.copy(syncQueue = queue) }
             }
         }
     }
 
-    private fun createInitialState(): SchoolUiState {
-        val todaySlash = SchoolDateUtil.todayBnSlash()
-        val yearBn = SchoolDateUtil.currentYearBn()
-
-        val sampleStudents = listOf(
-            StudentRecord(
-                id = "SHK-2026-001", registrationNo = "REG-260101", nameBn = "তানহা তাবাসসুম",
-                roll = 1, className = "পঞ্চম শ্রেণি", section = "ক", shift = "প্রভাতি",
-                academicYear = yearBn, dob = "১২/০৪/২০১৫", gender = "মেয়ে", bloodGroup = "O+",
-                address = "বাড়ি ১৪, রোড ৬, মিরপুর-১০, ঢাকা", birthRegNo = "২০১৫২৬৯৮৭৪৫১২৩৬৫৪",
-                fatherName = "মোঃ জহিরুল ইসলাম", motherName = "নাসরিন আক্তার",
-                guardianName = "মোঃ জহিরুল ইসলাম", guardianMobile = "০১৭১২-৩৪৫৬৭৮",
-                guardianOccupation = "ব্যবসা", guardianRelation = "পিতা",
-                attendancePercent = 96, monthlyFee = 800, paidThisMonth = 800, totalDue = 0
-            ),
-            StudentRecord(
-                id = "SHK-2026-002", registrationNo = "REG-260102", nameBn = "আরিফুর রহমান সাফিন",
-                roll = 2, className = "পঞ্চম শ্রেণি", section = "ক", shift = "প্রভাতি",
-                academicYear = yearBn, dob = "২৩/০৮/২০১৫", gender = "ছেলে", bloodGroup = "B+",
-                address = "সেকশন-৬, ব্লক-সি, মিরপুর, ঢাকা", birthRegNo = "২০১৫২৬৯৮৭৪৫৯৯৮৮৭৭",
-                fatherName = "হাবিবুর রহমান", motherName = "রাবেয়া খাতুন",
-                guardianName = "হাবিবুর রহমান", guardianMobile = "০১৮১৯-৮৮৭৭৬৬",
-                guardianOccupation = "চাকরি", guardianRelation = "পিতা",
-                attendancePercent = 92, monthlyFee = 800, paidThisMonth = 300, totalDue = 500
-            ),
-            StudentRecord(
-                id = "SHK-2026-003", registrationNo = "REG-260103", nameBn = "নুসরাত জাহান মিম",
-                roll = 3, className = "চতুর্থ শ্রেণি", section = "খ", shift = "দিবা",
-                academicYear = yearBn, dob = "০৫/০১/২০১৬", gender = "মেয়ে", bloodGroup = "A+",
-                address = "পল্লবী, মিরপুর-১২, ঢাকা", birthRegNo = "২০১৬২৬৫৪৩২১০৯৮৭৬৫",
-                fatherName = "মোস্তফা কামাল", motherName = "সাবিনা ইয়াসমিন",
-                guardianName = "মোস্তফা কামাল", guardianMobile = "০১৯১১-২২৪৪৬৬",
-                guardianOccupation = "শিক্ষকতা", guardianRelation = "পিতা",
-                attendancePercent = 88, monthlyFee = 700, paidThisMonth = 0, totalDue = 1400
-            ),
-            StudentRecord(
-                id = "SHK-2026-004", registrationNo = "REG-260104", nameBn = "রাফিউজ্জামান রাফি",
-                roll = 4, className = "তৃতীয় শ্রেণি", section = "ক", shift = "প্রভাতি",
-                academicYear = yearBn, dob = "১৯/১১/২০১৬", gender = "ছেলে", bloodGroup = "AB+",
-                address = "কাজীপাড়া, মিরপুর, ঢাকা", birthRegNo = "২০১৬২৬৭৭৮৮৯৯০০১১২",
-                fatherName = "আতিকুর রহমান", motherName = "ফাহমিদা বেগম",
-                guardianName = "আতিকুর রহমান", guardianMobile = "০১৬৭৭-১১২২৩৩",
-                guardianOccupation = "প্রকৌশলী", guardianRelation = "পিতা",
-                attendancePercent = 94, monthlyFee = 650, paidThisMonth = 650, totalDue = 0
-            ),
-            StudentRecord(
-                id = "SHK-2026-005", registrationNo = "REG-260105", nameBn = "মাহদি হাসান তামিম",
-                roll = 5, className = "দ্বিতীয় শ্রেণি", section = "ক", shift = "প্রভাতি",
-                academicYear = yearBn, dob = "০৯/০৬/২০১৭", gender = "ছেলে", bloodGroup = "O-",
-                address = "শেওড়াপাড়া, ঢাকা", birthRegNo = "২০১৭২৬১১২২৩৩৪৪৫৫৬",
-                fatherName = "শহিদুল ইসলাম", motherName = "মরিয়ম বেগম",
-                guardianName = "শহিদুল ইসলাম", guardianMobile = "০১৫৫২-৯৯৮৮১১",
-                guardianOccupation = "ব্যবসা", guardianRelation = "পিতা",
-                attendancePercent = 84, monthlyFee = 600, paidThisMonth = 200, totalDue = 1000
-            ),
-            StudentRecord(
-                id = "SHK-2026-006", registrationNo = "REG-260106", nameBn = "সাদিয়া ইসলাম প্রিয়ন্তী",
-                roll = 1, className = "প্লে গ্রুপ", section = "ক", shift = "প্রভাতি",
-                academicYear = yearBn, dob = "১৪/০২/২০২০", gender = "মেয়ে", bloodGroup = "B+",
-                address = "মিরপুর-১১, ঢাকা", birthRegNo = "২০২০২৬৯৯৮৮৭৭৬৬৫৫৪",
-                fatherName = "সাইফুল ইসলাম", motherName = "তাসলিমা নাসরিন",
-                guardianName = "সাইফুল ইসলাম", guardianMobile = "০১৭৫৫-৬৬৭৭৮৮",
-                guardianOccupation = "ব্যাংকার", guardianRelation = "পিতা",
-                attendancePercent = 97, monthlyFee = 500, paidThisMonth = 500, totalDue = 0
-            ),
-            StudentRecord(
-                id = "SHK-2026-007", registrationNo = "REG-260107", nameBn = "আয়ান আহমেদ সামি",
-                roll = 2, className = "চতুর্থ শ্রেণি", section = "খ", shift = "দিবা",
-                academicYear = yearBn, dob = "১৭/০৩/২০১৬", gender = "ছেলে", bloodGroup = "A-",
-                address = "রূপনগর আবাসিক, মিরপুর, ঢাকা", birthRegNo = "২০১৬২৬৭৭৬৬৫৫৪৪৩৩২",
-                fatherName = "ফয়সাল আহমেদ", motherName = "শামীমা সুলতানা",
-                guardianName = "ফয়সাল আহমেদ", guardianMobile = "০১৭৮৮-৩৩৪৪৫৫",
-                guardianOccupation = "চাকরি", guardianRelation = "পিতা",
-                attendancePercent = 91, monthlyFee = 700, paidThisMonth = 700, totalDue = 0
-            ),
-            StudentRecord(
-                id = "SHK-2026-008", registrationNo = "REG-260108", nameBn = "সাবিকুন নাহার রিয়া",
-                roll = 3, className = "পঞ্চম শ্রেণি", section = "ক", shift = "প্রভাতি",
-                academicYear = yearBn, dob = "২৮/০৯/২০১৫", gender = "মেয়ে", bloodGroup = "O+",
-                address = "কালশী, মিরপুর-১১, ঢাকা", birthRegNo = "২০১৫২৬৪৪৫৫৬৬৭৭৮৮৯",
-                fatherName = "আবুল কালাম", motherName = "রেহানা পারভীন",
-                guardianName = "আবুল কালাম", guardianMobile = "০১৮২২-৫৫৬৬৭৭",
-                guardianOccupation = "ব্যবসা", guardianRelation = "পিতা",
-                attendancePercent = 95, monthlyFee = 800, paidThisMonth = 0, totalDue = 800
+    fun attachSignedInStaff(staff: UserEntity, firebaseUid: String = "") {
+        val role = RoleManager.fromRoleConstant(staff.roleCode)
+        val allowed = RoleManager.allowedTabsFor(role)
+        val alreadyAttached = attachedUserEmail.equals(staff.email, ignoreCase = true) && _uiState.value.isLoggedIn
+        attachedUserEmail = staff.email
+        _uiState.update { cur ->
+            cur.copy(
+                isLoggedIn = true,
+                currentRole = role,
+                activeUserId = staff.userId,
+                activeUserName = staff.fullNameBn,
+                activeUserEmail = staff.email,
+                currentTab = if (alreadyAttached && cur.currentTab in allowed) cur.currentTab else (allowed.firstOrNull() ?: MainTab.DASHBOARD),
+                activeSubScreen = if (alreadyAttached) cur.activeSubScreen else SubScreen.NONE,
+                snackbarMessage = if (alreadyAttached) cur.snackbarMessage else "স্বাগতম ${staff.fullNameBn} (${role.titleBn})"
             )
-        )
+        }
+        if (!syncStarted) {
+            syncStarted = true
+            val seed = _uiState.value
+            viewModelScope.launch {
+                if (role == UserRole.SUPER_ADMIN || role == UserRole.PRINCIPAL) {
+                    remoteDataSource.ensureCloudBaselineIfEmpty(
+                        school = seed.schoolProfile,
+                        users = seed.cachedUsers,
+                        resultPublished = seed.isResultPublished
+                    )
+                }
+                remoteDataSource.startRealtimeSync(role = role, uid = firebaseUid) { snapshot ->
+                    viewModelScope.launch {
+                        repository.applyRemoteSnapshot(snapshot)
+                    }
+                }
+            }
+        }
+    }
 
-        val attendanceMap = mapOf(
-            "SHK-2026-001" to AttendanceStatus.PRESENT,
-            "SHK-2026-002" to AttendanceStatus.LATE,
-            "SHK-2026-003" to AttendanceStatus.ABSENT,
-            "SHK-2026-004" to AttendanceStatus.PRESENT,
-            "SHK-2026-005" to AttendanceStatus.PRESENT,
-            "SHK-2026-006" to AttendanceStatus.PRESENT,
-            "SHK-2026-007" to AttendanceStatus.PRESENT,
-            "SHK-2026-008" to AttendanceStatus.PRESENT
-        )
+    fun detachSyncListeners() {
+        syncStarted = false
+        attachedUserEmail = null
+        remoteDataSource.stopListening()
+    }
 
-        val logs = listOf(
-            LiveAttendanceLog("SHK-2026-001", "তানহা তাবাসসুম", 1, "পঞ্চম শ্রেণি", "ক", "০৮:০২ AM", AttendanceStatus.PRESENT),
-            LiveAttendanceLog("SHK-2026-004", "রাফিউজ্জামান রাফি", 4, "তৃতীয় শ্রেণি", "ক", "০৮:০৫ AM", AttendanceStatus.PRESENT),
-            LiveAttendanceLog("SHK-2026-002", "আরিফুর রহমান সাফিন", 2, "পঞ্চম শ্রেণি", "ক", "০৮:২১ AM", AttendanceStatus.LATE),
-            LiveAttendanceLog("SHK-2026-006", "সাদিয়া ইসলাম প্রিয়ন্তী", 1, "প্লে গ্রুপ", "ক", "০৮:০৮ AM", AttendanceStatus.PRESENT),
-            LiveAttendanceLog("SHK-2026-003", "নুসরাত জাহান মিম", 3, "চতুর্থ শ্রেণি", "খ", "—", AttendanceStatus.ABSENT)
-        )
+    override fun onCleared() {
+        detachSyncListeners()
+        super.onCleared()
+    }
 
-        val sampleTeachers = listOf(
-            TeacherRecord("TCH-01", "ফারজানা ইয়াসমিন", "গণিত ও বিজ্ঞান", "০১৭১১-৪৪৫৫৬৬", listOf("পঞ্চম শ্রেণি (ক)", "চতুর্থ শ্রেণি (খ)"), 98, 22000, "পরিশোধিত", "০১/০১/২০২১", true, "০৭:৫০ AM", "০১:৩০ PM", AttendanceStatus.PRESENT),
-            TeacherRecord("TCH-02", "মোঃ আব্দুর রাজ্জাক", "বাংলা ও সমাজ", "০১৮১৮-৩৩৪৪৫৫", listOf("তৃতীয় শ্রেণি (ক)", "পঞ্চম শ্রেণি (ক)"), 95, 24000, "পরিশোধিত", "১৫/০৩/২০১৯", true, "০৭:৫৫ AM", "০১:৩০ PM", AttendanceStatus.PRESENT),
-            TeacherRecord("TCH-03", "তাসনিম সুলতানা", "ইংরেজি", "০১৯১২-৭৭৮৮৯৯", listOf("দ্বিতীয় শ্রেণি (ক)", "প্লে গ্রুপ (ক)"), 91, 20000, "বকেয়া", "১০/০৭/২০২৩", true, "০৮:১৫ AM", "—", AttendanceStatus.LATE)
-        )
-
-        val sampleRoutine = listOf(
-            RoutineSlot("R1", "রবিবার", 1, "০৮:০০ - ০৮:৪৫", "পঞ্চম শ্রেণি", "ক", "বাংলা", "মোঃ আব্দুর রাজ্জাক"),
-            RoutineSlot("R2", "রবিবার", 2, "০৮:৪৫ - ০৯:৩০", "পঞ্চম শ্রেণি", "ক", "গণিত", "ফারজানা ইয়াসমিন"),
-            RoutineSlot("R3", "রবিবার", 3, "০৯:৩০ - ১০:১৫", "পঞ্চম শ্রেণি", "ক", "ইংরেজি", "তাসনিম সুলতানা"),
-            RoutineSlot("R4", "রবিবার", 4, "১০:৩০ - ১১:১৫", "পঞ্চম শ্রেণি", "ক", "বিজ্ঞান", "ফারজানা ইয়াসমিন"),
-            RoutineSlot("R5", "সোমবার", 1, "০৮:০০ - ০৮:৪৫", "চতুর্থ শ্রেণি", "খ", "গণিত", "ফারজানা ইয়াসমিন"),
-            RoutineSlot("R6", "সোমবার", 2, "০৮:৪৫ - ০৯:৩০", "তৃতীয় শ্রেণি", "ক", "ইংরেজি", "তাসনিম সুলতানা", hasConflict = true)
-        )
-
-        val sampleReceipts = listOf(
-            FeeReceipt("RCP-2026-1041", "SHK-2026-001", "তানহা তাবাসসুম", 1, "পঞ্চম শ্রেণি (ক)", "নভেম্বর ২০২৬", "মাসিক বেতন", 800, 800, 0, PaymentMethod.CASH, todaySlash, "কামরুল হাসান", "পূর্ণ বেতন পরিশোধিত"),
-            FeeReceipt("RCP-2026-1042", "SHK-2026-002", "আরিফুর রহমান সাফিন", 2, "পঞ্চম শ্রেণি (ক)", "নভেম্বর ২০২৬", "মাসিক বেতন", 800, 300, 500, PaymentMethod.BKASH, todaySlash, "তানভীর আহমেদ", "আংশিক আদায় (বাকি ৳৫০০)"),
-            FeeReceipt("RCP-2026-1040", "SHK-2026-004", "রাফিউজ্জামান রাফি", 4, "তৃতীয় শ্রেণি (ক)", "নভেম্বর ২০২৬", "মাসিক বেতন", 650, 650, 0, PaymentMethod.NAGAD, todaySlash, "কামরুল হাসান", "সময়মতো পরিশোধ")
-        )
-
-        val sampleMarks = listOf(
-            MarkEntryRow("SHK-2026-001", "তানহা তাবাসসুম", 1, "বার্ষিক পরীক্ষা ২০২৬", "গণিত", 100, 92),
-            MarkEntryRow("SHK-2026-002", "আরিফুর রহমান সাফিন", 2, "বার্ষিক পরীক্ষা ২০২৬", "গণিত", 100, 76),
-            MarkEntryRow("SHK-2026-003", "নুসরাত জাহান মিম", 3, "বার্ষিক পরীক্ষা ২০২৬", "গণিত", 100, 81),
-            MarkEntryRow("SHK-2026-004", "রাফিউজ্জামান রাফি", 4, "বার্ষিক পরীক্ষা ২০২৬", "গণিত", 100, 68),
-            MarkEntryRow("SHK-2026-005", "মাহদি হাসান তামিম", 5, "বার্ষিক পরীক্ষা ২০২৬", "গণিত", 100, 54, isDraft = true)
-        )
-
-        val sampleQuestions = listOf(
-            QuestionItem("Q-1", QuestionType.MCQ, "১। ১ হেক্টর সমান কত বর্গমিটার?\n(ক) ১০০০  (খ) ১০০০০  (গ) ১০০০০০  (ঘ) ১০০", "সঠিক উত্তর: (খ) ১০০০০ বর্গমিটার", 1, "সমাপনী ২০২৪", 0),
-            QuestionItem("Q-2", QuestionType.SHORT, "২। গ.সা.গু এর পূর্ণরূপ লেখ এবং ২৪ ও ৩৬ এর গ.সা.গু নির্ণয় কর।", "পূর্ণরূপ: গরিষ্ঠ সাধারণ গুণনীয়ক। ২৪ ও ৩৬ এর গ.সা.গু = ১২।", 4, "বোর্ড নমুনা", 1),
-            QuestionItem("Q-3", QuestionType.ESSAY, "৩। একটি আয়তাকার বাগানের দৈর্ঘ্য ৪৫ মিটার ও প্রস্থ ৩০ মিটার। প্রতি বর্গমিটারে ২৫ টাকা হিসাবে ঘাস লাগাতে কত খরচ হবে?", "ক্ষেত্রফল = ৪৫ × ৩০ = ১৩৫০ বর্গমিটার। মোট খরচ = ১৩৫০ × ২৫ = ৩৩,৭৫০ টাকা।", 10, "বার্ষিক প্রস্তুতি", 2)
-        )
-
-        val sampleCertificates = listOf(
-            CertificateRecord("CRT-2026-019", "প্রত্যয়নপত্র", "SHK-2026-001", "তানহা তাবাসসুম", "পঞ্চম শ্রেণি", todaySlash),
-            CertificateRecord("CRT-2026-020", "চারিত্রিক সনদ", "SHK-2026-004", "রাফিউজ্জামান রাফি", "তৃতীয় শ্রেণি", todaySlash)
-        )
-
-        val sampleNotices = listOf(
-            NoticeItem("N-1", "বার্ষিক পরীক্ষা ২০২৬ এর সময়সূচি প্রকাশ", "আগামী ১লা ডিসেম্বর থেকে সকল শ্রেণির বার্ষিক পরীক্ষা শুরু হবে। নির্ধারিত সময়ের পূর্বেই বকেয়া বেতন পরিশোধ করে প্রবেশপত্র সংগ্রহ করার জন্য অনুরোধ করা হলো।", "সকল শিক্ষার্থী ও অভিভাবক", todaySlash, true),
-            NoticeItem("N-2", "শিক্ষক সমন্বয় সভা বিজ্ঞপ্তি", "আগামীকাল দুপুর ১:৪৫ ঘটিকায় প্রধান শিক্ষকের কক্ষে প্রশ্নপত্র যাচাই সংক্রান্ত জরুরি সভা অনুষ্ঠিত হবে।", "সকল শিক্ষক", todaySlash, false)
-        )
-
-        val sampleSms = listOf(
-            SmsLogItem("SMS-1", "অনুপস্থিতি সতর্কতা", "পঞ্চম ও চতুর্থ শ্রেণির ১২ জন অভিভাবক", 12, "প্রেরিত (Delivered)", "০৯:১০ AM"),
-            SmsLogItem("SMS-2", "বকেয়া বেতন তাগাদা", "বকেয়া তালিকাভুক্ত ৪৮ জন অভিভাবক", 48, "প্রেরিত (Delivered)", "গতকাল")
-        )
-
-        val sampleSync = listOf(
-            SyncQueueItem("OP-901", "অফলাইন ভর্তি ড্রাফট", "শিক্ষার্থী: আয়ান মাহমুদ (দ্বিতীয় শ্রেণি)", "সিঙ্ক অপেক্ষমাণ", "১০:১৫ AM"),
-            SyncQueueItem("OP-902", "হাজিরা রেকর্ড", "পঞ্চম শ্রেণি (ক) - সকল শিক্ষার্থী", "সিঙ্ক সম্পন্ন", "০৮:৩০ AM")
-        )
-
+    private fun createInitialState(): SchoolUiState {
         val classMap = linkedMapOf(
-            "প্লে গ্রুপ" to true, "নার্সারি" to false, "কেজি" to false,
+            "প্লে গ্রুপ" to true, "নার্সারি" to true, "কেজি" to true,
             "প্রথম শ্রেণি" to true, "দ্বিতীয় শ্রেণি" to true, "তৃতীয় শ্রেণি" to true,
-            "চতুর্থ শ্রেণি" to true, "পঞ্চম শ্রেণি" to true, "ষষ্ঠ শ্রেণি" to false,
-            "সপ্তম শ্রেণি" to false, "অষ্টম শ্রেণি" to false, "নবম শ্রেণি" to false, "দশম শ্রেণি" to false
+            "চতুর্থ শ্রেণি" to true, "পঞ্চম শ্রেণি" to true, "ষষ্ঠ শ্রেণি" to true,
+            "সপ্তম শ্রেণি" to true, "অষ্টম শ্রেণি" to true, "নবম শ্রেণি" to true, "দশম শ্রেণি" to true
         )
+
+        val defaultFees = linkedMapOf(
+            "প্লে গ্রুপ" to 500, "নার্সারি" to 550, "কেজি" to 550,
+            "প্রথম শ্রেণি" to 600, "দ্বিতীয় শ্রেণি" to 600, "তৃতীয় শ্রেণি" to 650,
+            "চতুর্থ শ্রেণি" to 700, "পঞ্চম শ্রেণি" to 800, "ষষ্ঠ শ্রেণি" to 900,
+            "সপ্তম শ্রেণি" to 950, "অষ্টম শ্রেণি" to 1000, "নবম শ্রেণি" to 1100, "দশম শ্রেণি" to 1200
+        )
+        val defaultAdmFees = linkedMapOf(
+            "প্লে গ্রুপ" to 2000, "নার্সারি" to 2000, "কেজি" to 2100,
+            "প্রথম শ্রেণি" to 2200, "দ্বিতীয় শ্রেণি" to 2200, "তৃতীয় শ্রেণি" to 2500,
+            "চতুর্থ শ্রেণি" to 2500, "পঞ্চম শ্রেণি" to 2800, "ষষ্ঠ শ্রেণি" to 3000,
+            "সপ্তম শ্রেণি" to 3200, "অষ্টম শ্রেণি" to 3500, "নবম শ্রেণি" to 3800, "দশম শ্রেণি" to 4000
+        )
+        val defaultExamFees = linkedMapOf(
+            "প্লে গ্রুপ" to 300, "নার্সারি" to 300, "কেজি" to 350,
+            "প্রথম শ্রেণি" to 350, "দ্বিতীয় শ্রেণি" to 350, "তৃতীয় শ্রেণি" to 400,
+            "চতুর্থ শ্রেণি" to 400, "পঞ্চম শ্রেণি" to 500, "ষষ্ঠ শ্রেণি" to 550,
+            "সপ্তম শ্রেণি" to 600, "অষ্টম শ্রেণি" to 650, "নবম শ্রেণি" to 700, "দশম শ্রেণি" to 800
+        )
+        val defaultConfigs = classMap.mapValues { (cls, enabled) ->
+            ClassConfig(
+                className = cls,
+                enabled = enabled,
+                sections = listOf("ক", "খ", "গ"),
+                capacity = 45,
+                shift = "প্রভাতি",
+                monthlyFee = defaultFees[cls] ?: 700,
+                admissionFee = defaultAdmFees[cls] ?: 2500,
+                examFee = defaultExamFees[cls] ?: 400
+            )
+        }
 
         val permissionsMap = linkedMapOf(
             RbacPermission.MANAGE_ADMISSIONS.labelBn to true,
@@ -405,145 +405,45 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
             RbacPermission.SEND_NOTICES_SMS.labelBn to true
         )
 
-        val defaultFees = linkedMapOf(
-            "প্লে গ্রুপ" to 500,
-            "প্রথম শ্রেণি" to 600,
-            "দ্বিতীয় শ্রেণি" to 600,
-            "তৃতীয় শ্রেণি" to 650,
-            "চতুর্থ শ্রেণি" to 700,
-            "পঞ্চম শ্রেণি" to 800
-        )
-
         return SchoolUiState(
             isLoggedIn = false,
             currentRole = UserRole.SUPER_ADMIN,
-            activeUserName = UserRole.SUPER_ADMIN.staffNameBn,
-            activeUserEmail = "admin@school.edu.bd",
-            students = sampleStudents,
-            selectedStudentId = sampleStudents.first().id,
-            liveAttendanceLogs = logs,
-            studentAttendanceMap = attendanceMap,
-            teachers = sampleTeachers,
-            routineSlots = sampleRoutine,
-            receipts = sampleReceipts,
-            latestReceipt = sampleReceipts.first(),
-            marksRows = sampleMarks,
-            questions = sampleQuestions,
-            certificates = sampleCertificates,
-            notices = sampleNotices,
-            smsLogs = sampleSms,
-            syncQueue = sampleSync,
+            activeUserName = "",
+            activeUserEmail = "",
+            students = emptyList(),
+            selectedStudentId = null,
+            liveAttendanceLogs = emptyList(),
+            allAttendanceRecords = emptyList(),
+            studentAttendanceMap = emptyMap(),
+            teachers = emptyList(),
+            routineSlots = emptyList(),
+            exams = emptyList(),
+            receipts = emptyList(),
+            latestReceipt = null,
+            marksRows = emptyList(),
+            questions = emptyList(),
+            certificates = emptyList(),
+            notices = emptyList(),
+            smsLogs = emptyList(),
+            syncQueue = emptyList(),
             enabledClasses = classMap,
+            classConfigs = defaultConfigs,
             monthlyFeePerClass = defaultFees,
+            admissionFeePerClass = defaultAdmFees,
+            examFeePerClass = defaultExamFees,
             customPermissions = permissionsMap
         )
     }
 
-    fun toggleDarkTheme() {
-        val next = !_uiState.value.isDarkTheme
-        _uiState.update { it.copy(isDarkTheme = next) }
-        viewModelScope.launch { repository.saveSetting("DARK_THEME", next.toString()) }
+    fun toggleDarkTheme(systemDark: Boolean = false) {
+        val currentEffectiveDark = _uiState.value.themeMode.resolveDark(systemDark)
+        val nextMode = if (currentEffectiveDark) AppThemeMode.LIGHT else AppThemeMode.DARK
+        setThemeMode(nextMode)
     }
 
-    fun loginWithCredentials(identifier: String, password: String, onError: (String) -> Unit) {
-        viewModelScope.launch {
-            val user = repository.verifyCredentials(identifier, password)
-            if (user != null) {
-                val role = RoleManager.fromRoleConstant(user.roleCode)
-                val allowed = RoleManager.allowedTabsFor(role)
-                _uiState.update {
-                    it.copy(
-                        isLoggedIn = true,
-                        currentRole = role,
-                        activeUserName = user.fullNameBn,
-                        activeUserEmail = user.email.ifBlank { user.mobile },
-                        currentTab = allowed.firstOrNull() ?: MainTab.DASHBOARD,
-                        activeSubScreen = SubScreen.NONE,
-                        snackbarMessage = "স্বাগতম ${user.fullNameBn} (${role.titleBn})"
-                    )
-                }
-            } else {
-                onError("ইমেইল/মোবাইল নম্বর বা পাসওয়ার্ড সঠিক নয়")
-            }
-        }
-    }
-
-    fun signUpWithEmail(
-        fullName: String,
-        email: String,
-        mobile: String,
-        password: String,
-        role: UserRole,
-        onError: (String) -> Unit
-    ) {
-        viewModelScope.launch {
-            val result = repository.registerUser(fullName, email, mobile, password, role)
-            result.onSuccess { user ->
-                val allowed = RoleManager.allowedTabsFor(role)
-                _uiState.update {
-                    it.copy(
-                        isLoggedIn = true,
-                        currentRole = role,
-                        activeUserName = user.fullNameBn,
-                        activeUserEmail = user.email,
-                        currentTab = allowed.firstOrNull() ?: MainTab.DASHBOARD,
-                        activeSubScreen = SubScreen.NONE,
-                        snackbarMessage = "অ্যাকাউন্ট তৈরি ও প্রবেশ সম্পন্ন • ${user.fullNameBn}"
-                    )
-                }
-            }.onFailure { err ->
-                onError(err.message ?: "নিবন্ধন সম্পন্ন করা যায়নি")
-            }
-        }
-    }
-
-    fun resetPassword(identifier: String, newPassword: String, onDone: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            val ok = repository.resetPasswordForMobile(identifier, newPassword)
-            if (ok) {
-                onDone(true, "পাসওয়ার্ড সফলভাবে হালনাগাদ হয়েছে। নতুন পাসওয়ার্ড দিয়ে লগইন করুন।")
-            } else {
-                onDone(false, "এই ইমেইল বা মোবাইল নম্বরটি নিবন্ধিত নয়।")
-            }
-        }
-    }
-
-    fun loginAs(role: UserRole) {
-        val allowed = RoleManager.allowedTabsFor(role)
-        _uiState.update {
-            it.copy(
-                isLoggedIn = true,
-                currentRole = role,
-                activeUserName = role.staffNameBn,
-                activeUserEmail = "${role.name.lowercase()}@school.edu.bd",
-                currentTab = allowed.firstOrNull() ?: MainTab.DASHBOARD,
-                activeSubScreen = SubScreen.NONE,
-                snackbarMessage = "${role.titleBn} (${RoleManager.roleConstantFor(role)}) হিসেবে প্রবেশ সম্পন্ন"
-            )
-        }
-    }
-
-    fun switchRole(role: UserRole) {
-        val allowed = RoleManager.allowedTabsFor(role)
-        _uiState.update {
-            it.copy(
-                currentRole = role,
-                activeUserName = role.staffNameBn,
-                currentTab = allowed.firstOrNull() ?: MainTab.DASHBOARD,
-                activeSubScreen = SubScreen.NONE,
-                snackbarMessage = "RBAC রোল পরিবর্তন: ${role.titleBn}"
-            )
-        }
-    }
-
-    fun logout() {
-        _uiState.update {
-            it.copy(
-                isLoggedIn = false,
-                activeSubScreen = SubScreen.NONE,
-                currentTab = MainTab.DASHBOARD
-            )
-        }
+    fun setThemeMode(mode: AppThemeMode) {
+        _uiState.update { it.copy(themeMode = mode, isDarkTheme = mode == AppThemeMode.DARK) }
+        viewModelScope.launch { repository.saveSetting("DARK_THEME", mode.name) }
     }
 
     fun selectTab(tab: MainTab) {
@@ -571,21 +471,11 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(activeSubScreen = SubScreen.NONE) }
     }
 
-    fun setPreviewMode(mode: UiPreviewMode) {
-        _uiState.update {
-            it.copy(
-                previewMode = mode,
-                isOffline = mode == UiPreviewMode.OFFLINE
-            )
-        }
-    }
-
     fun toggleOfflineMode() {
         _uiState.update {
             val nextOffline = !it.isOffline
             it.copy(
                 isOffline = nextOffline,
-                previewMode = if (nextOffline) UiPreviewMode.OFFLINE else UiPreviewMode.NORMAL,
                 snackbarMessage = if (nextOffline) "অফলাইন মোড চালু — লোকাল Room ডাটাবেজে ড্রাফট সংরক্ষিত হবে" else "অনলাইন সংযোগ পুনঃস্থাপিত"
             )
         }
@@ -617,6 +507,14 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun nextStudentNumber(students: List<StudentRecord>, prefix: String? = null): Int {
+        val maxExisting = students
+            .filter { prefix == null || it.id.startsWith(prefix) }
+            .mapNotNull { it.id.substringAfterLast('-').toIntOrNull() }
+            .maxOrNull() ?: 0
+        return maxExisting + 1
+    }
+
     fun submitAdmission(
         className: String,
         section: String,
@@ -636,69 +534,92 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         occupation: String,
         relation: String,
         photoPath: String? = null,
+        birthCertPhotoPath: String? = null,
         isOnlineApplication: Boolean = false
     ): Pair<StudentRecord, FeeReceipt> {
         val state = _uiState.value
-        val nextNum = state.students.size + 1
+        val nextNum = nextStudentNumber(state.students)
         val generatedId = when {
             isOnlineApplication -> "APP-2026-${nextNum.toString().padStart(3, '0')}"
             state.isOffline -> "OFF-DRAFT-${nextNum.toString().padStart(3, '0')}"
             else -> "SHK-2026-${nextNum.toString().padStart(3, '0')}"
         }
+        val abedonNo = "ADM-2026-${(10 + state.students.size).toString().padStart(5, '0')}"
+        val abedonPin = ((100000..999999).random()).toString()
         val classFee = state.monthlyFeePerClass[className] ?: 700
+        val admFee = state.admissionFeePerClass[className] ?: 2500
 
         val newStudent = StudentRecord(
             id = generatedId,
             registrationNo = "REG-2601${nextNum.toString().padStart(2, '0')}",
-            nameBn = nameBn.ifBlank { "নতুন শিক্ষার্থী" },
+            abedonNumber = abedonNo,
+            abedonPin = abedonPin,
+            nameBn = nameBn.trim().ifBlank { "শিক্ষার্থী" },
             roll = roll,
             className = className,
             section = section,
             shift = shift,
             academicYear = state.schoolProfile.academicYear,
-            dob = dob.ifBlank { "১০/০৫/২০১৮" },
+            dob = dob.trim(),
             gender = gender,
             bloodGroup = bloodGroup,
-            address = address.ifBlank { "মিরপুর, ঢাকা" },
-            birthRegNo = birthRegNo.ifBlank { "২০১৮২৬০০০০১১২২৩৩" },
-            birthRegPin = birthRegPin.ifBlank { "4829" },
-            fatherName = fatherName.ifBlank { "পিতার নাম" },
-            motherName = motherName.ifBlank { "মাতার নাম" },
-            guardianName = guardianName.ifBlank { fatherName.ifBlank { "অভিভাবক" } },
-            guardianMobile = guardianMobile.ifBlank { "০১৭০০-০০০০০০" },
-            guardianOccupation = occupation.ifBlank { "ব্যবসা" },
-            guardianRelation = relation,
+            address = address.trim(),
+            birthRegNo = birthRegNo.trim(),
+            birthRegPin = birthRegPin.trim(),
+            fatherName = fatherName.trim(),
+            motherName = motherName.trim(),
+            guardianName = guardianName.trim().ifBlank { fatherName.trim() },
+            guardianMobile = guardianMobile.trim(),
+            guardianOccupation = occupation.trim(),
+            guardianRelation = relation.trim(),
             attendancePercent = 100,
             monthlyFee = classFee,
             paidThisMonth = if (isOnlineApplication) 0 else classFee,
-            totalDue = if (isOnlineApplication) classFee else 0,
+            totalDue = if (isOnlineApplication) admFee else 0,
             status = when {
                 isOnlineApplication -> "অনলাইন আবেদন"
                 state.isOffline -> "অফলাইন ড্রাফট"
                 else -> "সক্রিয়"
             },
-            photoPath = photoPath
+            admissionDateBn = SchoolDateUtil.todayBnSlash(),
+            photoPath = photoPath,
+            birthCertPhotoPath = birthCertPhotoPath
         )
+        val nextReceiptNum = (state.receipts.mapNotNull { it.receiptNo.substringAfterLast('-').toIntOrNull() }.maxOrNull() ?: 1000) + 1
         val newReceipt = FeeReceipt(
-            receiptNo = "RCP-2026-${1043 + state.receipts.size}",
+            receiptNo = "RCP-2026-$nextReceiptNum",
             studentId = newStudent.id,
             studentName = newStudent.nameBn,
             roll = newStudent.roll,
             className = "${newStudent.className} (${newStudent.section})",
             monthsBn = "ভর্তি ও প্রথম মাস",
             feeType = "ভর্তি ফি",
-            totalFee = 2500,
-            paidAmount = if (isOnlineApplication) 0 else 2500,
-            remainingDue = if (isOnlineApplication) 2500 else 0,
+            totalFee = admFee,
+            paidAmount = if (isOnlineApplication) 0 else admFee,
+            remainingDue = if (isOnlineApplication) admFee else 0,
             method = PaymentMethod.CASH,
             dateBn = SchoolDateUtil.todayBnSlash(),
             receiverName = state.activeUserName.ifBlank { state.currentRole.staffNameBn },
-            remarks = if (isOnlineApplication) "অনলাইন আবেদন অপেক্ষমাণ" else "নতুন ভর্তি সম্পন্ন"
+            remarks = if (isOnlineApplication) "অনলাইন আবেদন ($abedonNo)" else "নতুন ভর্তি সম্পন্ন"
         )
         viewModelScope.launch {
             repository.saveStudent(newStudent, state.isOffline)
+            if (!state.isOffline) {
+                remoteDataSource.upsertStudent(newStudent)
+            }
             if (!isOnlineApplication) {
-                repository.saveFeePayment(newStudent.id, newStudent.paidThisMonth, newStudent.totalDue, newReceipt, state.isOffline)
+                repository.saveFeePayment(
+                    studentId = newStudent.id,
+                    paidThisMonth = newStudent.paidThisMonth,
+                    totalDue = newStudent.totalDue,
+                    advanceBalance = 0,
+                    waiverAmount = 0,
+                    receipt = newReceipt,
+                    isOffline = state.isOffline
+                )
+                if (!state.isOffline) {
+                    remoteDataSource.upsertFeeReceipt(newReceipt)
+                }
             }
         }
         _uiState.update { cur ->
@@ -714,24 +635,26 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
     fun approveOnlineApplication(studentId: String) {
         val state = _uiState.value
         val student = state.students.find { it.id == studentId } ?: return
-        val officialCount = state.students.count { it.id.startsWith("SHK-") } + 1
-        val newId = "SHK-2026-${officialCount.toString().padStart(3, '0')}"
+        val officialNum = nextStudentNumber(state.students, prefix = "SHK-")
+        val newId = "SHK-2026-${officialNum.toString().padStart(3, '0')}"
+        val admFee = state.admissionFeePerClass[student.className] ?: 2500
         val approved = student.copy(
             id = newId,
             status = "সক্রিয়",
             paidThisMonth = student.monthlyFee,
             totalDue = 0
         )
+        val nextReceiptNum = (state.receipts.mapNotNull { it.receiptNo.substringAfterLast('-').toIntOrNull() }.maxOrNull() ?: 1000) + 1
         val receipt = FeeReceipt(
-            receiptNo = "RCP-2026-${1043 + state.receipts.size}",
+            receiptNo = "RCP-2026-$nextReceiptNum",
             studentId = newId,
             studentName = approved.nameBn,
             roll = approved.roll,
             className = "${approved.className} (${approved.section})",
             monthsBn = "অনলাইন ভর্তি অনুমোদন",
             feeType = "ভর্তি ফি",
-            totalFee = 2500,
-            paidAmount = 2500,
+            totalFee = admFee,
+            paidAmount = admFee,
             remainingDue = 0,
             method = PaymentMethod.BKASH,
             dateBn = SchoolDateUtil.todayBnSlash(),
@@ -740,18 +663,46 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         )
         viewModelScope.launch {
             repository.changeStudentId(student.id, approved)
-            repository.saveFeePayment(approved.id, approved.paidThisMonth, approved.totalDue, receipt, false)
+            repository.saveFeePayment(approved.id, approved.paidThisMonth, approved.totalDue, 0, 0, receipt, false)
+            if (!state.isOffline) {
+                remoteDataSource.deleteStudent(student.id)
+                remoteDataSource.upsertStudent(approved)
+                remoteDataSource.upsertFeeReceipt(receipt)
+            }
         }
         _uiState.update { it.copy(selectedStudentId = newId, latestReceipt = receipt, snackbarMessage = "${approved.nameBn} অনুমোদিত • নতুন আইডি: $newId") }
     }
 
+    fun rejectOnlineApplication(studentId: String) {
+        val state = _uiState.value
+        val student = state.students.find { it.id == studentId } ?: return
+        val rejected = student.copy(status = "প্রত্যাখ্যাত")
+        viewModelScope.launch {
+            repository.saveStudent(rejected, state.isOffline)
+            if (!state.isOffline) remoteDataSource.upsertStudent(rejected)
+        }
+        showMessage("${student.nameBn}-এর অনলাইন আবেদন প্রত্যাখ্যান করা হয়েছে")
+    }
+
     fun updateStudentDetails(updated: StudentRecord) {
-        viewModelScope.launch { repository.saveStudent(updated, _uiState.value.isOffline) }
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.saveStudent(updated, state.isOffline)
+            if (!state.isOffline) {
+                remoteDataSource.upsertStudent(updated)
+            }
+        }
         showMessage("${updated.nameBn}-এর তথ্য হালনাগাদ হয়েছে")
     }
 
     fun deleteStudent(studentId: String) {
-        viewModelScope.launch { repository.deleteStudent(studentId) }
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.deleteStudent(studentId)
+            if (!state.isOffline) {
+                remoteDataSource.deleteStudent(studentId)
+            }
+        }
         _uiState.update {
             it.copy(
                 activeSubScreen = SubScreen.NONE,
@@ -764,10 +715,31 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
     fun renameStudentId(oldId: String, newId: String) {
         val clean = newId.trim().uppercase()
         if (clean.isBlank() || clean == oldId) return
-        val existing = _uiState.value.students.find { it.id == oldId } ?: return
+        val state = _uiState.value
+        if (state.students.any { it.id.equals(clean, ignoreCase = true) }) {
+            showMessage("এই আইডি ($clean) ইতোমধ্যে অন্য শিক্ষার্থীর জন্য ব্যবহৃত হচ্ছে")
+            return
+        }
+        val existing = state.students.find { it.id == oldId } ?: return
         val updated = existing.copy(id = clean)
-        viewModelScope.launch { repository.changeStudentId(oldId, updated) }
+        viewModelScope.launch {
+            repository.changeStudentId(oldId, updated)
+            if (!state.isOffline) {
+                remoteDataSource.deleteStudent(oldId)
+                remoteDataSource.upsertStudent(updated)
+            }
+        }
         _uiState.update { it.copy(selectedStudentId = clean, snackbarMessage = "আইডি পরিবর্তিত হয়েছে: $clean") }
+    }
+
+    fun selectAttendanceDate(dateKey: String, dateLabelBn: String) {
+        selectedDateFlow.value = dateKey
+        _uiState.update {
+            it.copy(
+                selectedAttendanceDateKey = dateKey,
+                selectedAttendanceDateLabel = dateLabelBn
+            )
+        }
     }
 
     fun setStudentAttendance(studentId: String, status: AttendanceStatus) {
@@ -789,41 +761,122 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
 
     fun saveAttendanceWithMessage() {
         val state = _uiState.value
+        val dateKey = state.selectedAttendanceDateKey
         val absentCount = state.studentAttendanceMap.values.count { it == AttendanceStatus.ABSENT }
-        viewModelScope.launch {
-            repository.saveAttendanceBatch(SchoolDateUtil.todayKey(), state.studentAttendanceMap, state.isOffline)
+        val timeLabel = SchoolDateUtil.currentTimeBn()
+        val recordsToSync = state.studentAttendanceMap.map { (id, status) ->
+            com.example.data.local.AttendanceRecordEntity(
+                recordKey = "${dateKey}_$id",
+                studentId = id,
+                dateKey = dateKey,
+                status = status.name,
+                timeIn = if (status == AttendanceStatus.ABSENT) "—" else timeLabel
+            )
         }
-        val suffix = if (state.isOffline) " (Room অফলাইন কিউতে সংরক্ষিত)" else " (Room ডাটাবেজে সংরক্ষিত)"
+        viewModelScope.launch {
+            repository.saveAttendanceBatch(dateKey, state.studentAttendanceMap, state.isOffline)
+            if (!state.isOffline) {
+                remoteDataSource.upsertAttendanceBatch(recordsToSync)
+            }
+        }
+        val suffix = if (state.isOffline) " (Room অফলাইন কিউতে সংরক্ষিত)" else " (Room ও ক্লাউডে সংরক্ষিত)"
         _uiState.update {
             it.copy(snackbarMessage = "হাজিরা সংরক্ষিত হয়েছে$suffix • অনুপস্থিত: ${absentCount.toBn()} জন")
         }
     }
 
     fun updateTeacherAttendance(teacherId: String, status: AttendanceStatus) {
-        val teacher = _uiState.value.teachers.find { it.id == teacherId } ?: return
+        val state = _uiState.value
+        val teacher = state.teachers.find { it.id == teacherId } ?: return
         val now = SchoolDateUtil.currentTimeBn()
         val newIn = if (status == AttendanceStatus.ABSENT) "—" else if (teacher.timeInToday == "—") now else teacher.timeInToday
         val newOut = if (status == AttendanceStatus.ABSENT) "—" else teacher.timeOutToday
+        val updated = teacher.copy(todayStatus = status, timeInToday = newIn, timeOutToday = newOut)
         viewModelScope.launch {
             repository.updateTeacherAttendance(teacherId, status, newIn, newOut)
+            if (!state.isOffline) {
+                remoteDataSource.upsertTeacher(updated)
+            }
         }
         showMessage("${teacher.nameBn} — ${status.labelBn} হিসেবে হালনাগাদ হয়েছে")
     }
 
     fun markTeacherCheckOut(teacherId: String) {
-        val teacher = _uiState.value.teachers.find { it.id == teacherId } ?: return
+        val state = _uiState.value
+        val teacher = state.teachers.find { it.id == teacherId } ?: return
         val now = SchoolDateUtil.currentTimeBn()
+        val updated = teacher.copy(timeOutToday = now)
         viewModelScope.launch {
             repository.updateTeacherAttendance(teacherId, teacher.todayStatus, teacher.timeInToday, now)
+            if (!state.isOffline) {
+                remoteDataSource.upsertTeacher(updated)
+            }
         }
         showMessage("${teacher.nameBn}-এর প্রস্থান ($now) রেকর্ড হয়েছে")
     }
 
     fun toggleTeacherActive(teacherId: String) {
-        val teacher = _uiState.value.teachers.find { it.id == teacherId } ?: return
+        val state = _uiState.value
+        val teacher = state.teachers.find { it.id == teacherId } ?: return
         val next = !teacher.accountActive
-        viewModelScope.launch { repository.toggleTeacherActive(teacherId, next) }
+        val updatedTeacher = teacher.copy(accountActive = next)
+        viewModelScope.launch {
+            repository.toggleTeacherActive(teacherId, next)
+            if (teacher.email.isNotBlank()) {
+                repository.setUserActiveByEmail(teacher.email, next)
+                val user = repository.findUserByEmail(teacher.email)
+                if (user != null && !state.isOffline) {
+                    remoteDataSource.upsertAuthorizedStaff(user.copy(isActive = next))
+                }
+            }
+            if (!state.isOffline) {
+                remoteDataSource.upsertTeacher(updatedTeacher)
+            }
+        }
         showMessage("${teacher.nameBn}-এর অ্যাকাউন্ট ${if (next) "সক্রিয়" else "নিষ্ক্রিয়"} করা হয়েছে")
+    }
+
+    fun updateTeacher(updated: TeacherRecord) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.saveTeacher(updated)
+            if (!state.isOffline) remoteDataSource.upsertTeacher(updated)
+        }
+        showMessage("${updated.nameBn}-এর তথ্য হালনাগাদ হয়েছে")
+    }
+
+    fun updateTeacherPhoto(teacherId: String, uri: Uri) {
+        val state = _uiState.value
+        val existing = state.teachers.find { it.id == teacherId } ?: return
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                SchoolMediaHelper.saveAvatarFromUri(getApplication(), uri, teacherId)
+            }
+            if (path != null) {
+                repository.saveTeacher(existing.copy(photoPath = path))
+                showMessage("শিক্ষকের ছবি সংরক্ষিত হয়েছে")
+            }
+        }
+    }
+
+    fun payTeacherSalary(teacherId: String) {
+        val state = _uiState.value
+        val teacher = state.teachers.find { it.id == teacherId } ?: return
+        val updated = teacher.copy(salaryStatus = "পরিশোধিত")
+        viewModelScope.launch {
+            repository.payTeacherSalary(teacherId, "পরিশোধিত")
+            if (!state.isOffline) remoteDataSource.upsertTeacher(updated)
+        }
+        showMessage("${teacher.nameBn}-এর বেতন (৳${teacher.salaryAmount.toBn()}) পরিশোধিত চিহ্নিত হয়েছে")
+    }
+
+    fun deleteTeacher(teacherId: String) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.deleteTeacher(teacherId)
+            if (!state.isOffline) remoteDataSource.deleteTeacher(teacherId)
+        }
+        showMessage("শিক্ষক তালিকা থেকে মুছে ফেলা হয়েছে")
     }
 
     fun recordManualPayment(
@@ -832,14 +885,24 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         feeType: String,
         totalFee: Int,
         paidAmount: Int,
+        waiverAmount: Int = 0,
+        transactionId: String = "",
         method: PaymentMethod,
         remarks: String
     ): FeeReceipt? {
         val state = _uiState.value
         val student = state.students.find { it.id == studentId } ?: return null
-        val remaining = (totalFee - paidAmount).coerceAtLeast(0)
+        val effectiveNeed = (totalFee - waiverAmount).coerceAtLeast(0)
+        // FIFO oldest due clearance + advance balance tracking
+        val totalLiability = (student.totalDue + effectiveNeed).coerceAtLeast(effectiveNeed)
+        val totalApplied = paidAmount + student.advanceBalance
+        val newDue = (totalLiability - totalApplied).coerceAtLeast(0)
+        val newAdvance = (totalApplied - totalLiability).coerceAtLeast(0)
+        val receiptRemaining = (effectiveNeed - paidAmount).coerceAtLeast(0)
+
+        val nextReceiptNum = (state.receipts.mapNotNull { it.receiptNo.substringAfterLast('-').toIntOrNull() }.maxOrNull() ?: 1000) + 1
         val receipt = FeeReceipt(
-            receiptNo = "RCP-2026-${1043 + state.receipts.size}",
+            receiptNo = "RCP-2026-$nextReceiptNum",
             studentId = student.id,
             studentName = student.nameBn,
             roll = student.roll,
@@ -848,16 +911,34 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
             feeType = feeType,
             totalFee = totalFee,
             paidAmount = paidAmount,
-            remainingDue = remaining,
+            remainingDue = receiptRemaining,
+            waiverAmount = waiverAmount,
+            transactionId = transactionId.trim(),
             method = method,
             dateBn = SchoolDateUtil.todayBnSlash(),
-            receiverName = state.currentRole.staffNameBn,
-            remarks = remarks.ifBlank { if (remaining > 0) "আংশিক আদায়" else "পূর্ণ পরিশোধিত" }
+            receiverName = state.activeUserName.ifBlank { state.currentRole.staffNameBn },
+            remarks = remarks.ifBlank {
+                when {
+                    newAdvance > 0 -> "অগ্রিম জমা: ৳${newAdvance.toBn()}"
+                    receiptRemaining > 0 -> "আংশিক আদায়"
+                    else -> "পূর্ণ পরিশোধিত"
+                }
+            }
         )
         val newPaid = student.paidThisMonth + paidAmount
-        val newDue = (student.totalDue - paidAmount).coerceAtLeast(0)
+        val newWaiverTotal = student.waiverAmount + waiverAmount
+        val updatedStudent = student.copy(
+            paidThisMonth = newPaid,
+            totalDue = newDue,
+            advanceBalance = newAdvance,
+            waiverAmount = newWaiverTotal
+        )
         viewModelScope.launch {
-            repository.saveFeePayment(studentId, newPaid, newDue, receipt, state.isOffline)
+            repository.saveFeePayment(studentId, newPaid, newDue, newAdvance, newWaiverTotal, receipt, state.isOffline)
+            if (!state.isOffline) {
+                remoteDataSource.upsertStudent(updatedStudent)
+                remoteDataSource.upsertFeeReceipt(receipt)
+            }
         }
         _uiState.update { cur ->
             cur.copy(
@@ -868,11 +949,37 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         return receipt
     }
 
-    fun updateMark(studentId: String, marks: Int, examName: String = "বার্ষিক পরীক্ষা ২০২৬", subjectName: String = "গণিত") {
-        val updatedRows = _uiState.value.marksRows.map { row ->
-            if (row.studentId == studentId) {
-                row.copy(obtainedMarks = marks.coerceIn(0, row.fullMarks), examName = examName, subjectName = subjectName, isDraft = true)
-            } else row
+    fun updateMark(
+        studentId: String,
+        marks: Int,
+        examName: String = "",
+        subjectName: String = ""
+    ) {
+        val currentState = _uiState.value
+        val student = currentState.students.find { it.id == studentId }
+        val existingIdx = currentState.marksRows.indexOfFirst {
+            it.studentId == studentId && it.examName == examName && it.subjectName == subjectName
+        }
+        val updatedRows = currentState.marksRows.toMutableList()
+        if (existingIdx >= 0) {
+            val existing = updatedRows[existingIdx]
+            updatedRows[existingIdx] = existing.copy(
+                obtainedMarks = marks.coerceIn(0, existing.fullMarks),
+                isDraft = true
+            )
+        } else if (student != null) {
+            updatedRows.add(
+                MarkEntryRow(
+                    studentId = student.id,
+                    nameBn = student.nameBn,
+                    roll = student.roll,
+                    examName = examName,
+                    subjectName = subjectName,
+                    fullMarks = 100,
+                    obtainedMarks = marks.coerceIn(0, 100),
+                    isDraft = true
+                )
+            )
         }
         _uiState.update { it.copy(marksRows = updatedRows) }
     }
@@ -881,6 +988,9 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         val state = _uiState.value
         viewModelScope.launch {
             repository.saveAllMarks(state.marksRows, state.isOffline)
+            if (!state.isOffline) {
+                remoteDataSource.upsertMarks(state.marksRows, state.isResultPublished)
+            }
         }
         _uiState.update { it.copy(snackbarMessage = "নম্বর ড্রাফট Room ডাটাবেজে সংরক্ষিত হয়েছে") }
     }
@@ -890,6 +1000,9 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         val finalized = state.marksRows.map { it.copy(isDraft = false) }
         viewModelScope.launch {
             repository.saveAllMarks(finalized, state.isOffline)
+            if (!state.isOffline) {
+                remoteDataSource.upsertMarks(finalized, state.isResultPublished)
+            }
         }
         _uiState.update {
             it.copy(
@@ -899,43 +1012,181 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun togglePublishResult() {
-        if (!RoleManager.hasPermission(_uiState.value.currentRole, RbacPermission.PUBLISH_RESULTS, _uiState.value.customPermissions)) {
+    fun createExam(name: String, type: String, academicYear: String, className: String, dateBn: String) {
+        if (name.isBlank()) {
+            showMessage("পরীক্ষার নাম লিখুন")
+            return
+        }
+        val state = _uiState.value
+        val id = "EXM-${System.currentTimeMillis() % 100000}"
+        val exam = ExamRecord(
+            id = id,
+            examName = name.trim(),
+            examType = type,
+            academicYear = academicYear,
+            className = className,
+            examDateBn = dateBn.ifBlank { SchoolDateUtil.todayBnSlash() },
+            status = "DRAFT",
+            resultLink = "schoolmanage://result?exam=$id",
+            linkActive = true
+        )
+        viewModelScope.launch {
+            repository.saveExam(exam)
+            if (!state.isOffline) remoteDataSource.upsertExam(exam)
+        }
+        showMessage("নতুন পরীক্ষা '${exam.examName}' সংরক্ষিত হয়েছে")
+    }
+
+    fun togglePublishResult(examId: String? = null) {
+        val state = _uiState.value
+        if (!RoleManager.hasPermission(state.currentRole, RbacPermission.PUBLISH_RESULTS, state.customPermissions)) {
             showMessage("ফলাফল প্রকাশের অনুমতি শুধুমাত্র অ্যাডমিন বা প্রধান শিক্ষকের")
             return
         }
-        val next = !_uiState.value.isResultPublished
-        viewModelScope.launch {
-            repository.saveSetting("RESULT_PUBLISHED", next.toString())
-        }
-        _uiState.update { cur ->
-            cur.copy(
-                isResultPublished = next,
-                snackbarMessage = if (next) "ফলাফল আনুষ্ঠানিকভাবে প্রকাশিত হয়েছে!" else "ফলাফল প্রকাশ স্থগিত করা হয়েছে"
+        val targetExam = if (examId != null) state.exams.find { it.id == examId } else state.exams.firstOrNull()
+        if (targetExam != null) {
+            val nextStatus = if (targetExam.isPublished) "DRAFT" else "PUBLISHED"
+            val shareLink = targetExam.resultLink.ifBlank { "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${targetExam.academicYear}&exam=${targetExam.id}" }
+            val updated = targetExam.copy(
+                status = nextStatus,
+                resultLink = shareLink
             )
+            val anyPublished = state.exams.map { if (it.id == targetExam.id) updated else it }.any { it.isPublished }
+            val activeStudentCount = state.students.count { it.status != "অনলাইন আবেদন" && it.status != "প্রত্যাখ্যাত" }
+            viewModelScope.launch {
+                repository.saveExam(updated)
+                repository.saveSetting("RESULT_PUBLISHED", anyPublished.toString())
+                if (nextStatus == "PUBLISHED" && activeStudentCount > 0) {
+                    val autoSms = SmsLogItem(
+                        id = "SMS-${System.currentTimeMillis() % 100000}",
+                        templateBn = "ফলাফল প্রকাশ (অটো SMS)",
+                        recipientBn = "${targetExam.className.ifBlank { "সকল শ্রেণি" }} অভিভাবক",
+                        messageBody = "${state.schoolProfile.nameBn}: ${targetExam.examName}-এর ফলাফল প্রকাশিত হয়েছে। রেজাল্ট লিংক: $shareLink",
+                        count = activeStudentCount,
+                        statusBn = "স্বয়ংক্রিয় প্রেরণ প্রস্তুত",
+                        timeBn = SchoolDateUtil.currentTimeBn()
+                    )
+                    repository.saveSmsLog(autoSms)
+                }
+                if (!state.isOffline) {
+                    remoteDataSource.upsertExam(updated)
+                    remoteDataSource.upsertSetting("RESULT_PUBLISHED", anyPublished.toString())
+                    remoteDataSource.upsertSchool(state.schoolProfile, anyPublished)
+                    remoteDataSource.upsertMarks(state.marksRows, anyPublished)
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    isResultPublished = anyPublished,
+                    snackbarMessage = if (nextStatus == "PUBLISHED") {
+                        "${targetExam.examName} প্রকাশিত ও লাইভ! (${activeStudentCount.toBn()} অভিভাবকের জন্য অটো SMS লিংক প্রস্তুত)"
+                    } else {
+                        "${targetExam.examName} প্রকাশ স্থগিত করা হয়েছে"
+                    }
+                )
+            }
+        } else {
+            val next = !state.isResultPublished
+            viewModelScope.launch {
+                repository.saveSetting("RESULT_PUBLISHED", next.toString())
+                if (!state.isOffline) {
+                    remoteDataSource.upsertSetting("RESULT_PUBLISHED", next.toString())
+                    remoteDataSource.upsertSchool(state.schoolProfile, next)
+                    remoteDataSource.upsertMarks(state.marksRows, next)
+                }
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    isResultPublished = next,
+                    snackbarMessage = if (next) "ফলাফল আনুষ্ঠানিকভাবে প্রকাশিত হয়েছে!" else "ফলাফল প্রকাশ স্থগিত করা হয়েছে"
+                )
+            }
         }
     }
 
-    fun addQuestion(type: QuestionType, prompt: String, answer: String, marks: Int, boardRef: String) {
+    fun toggleExamLinkActive(examId: String) {
+        val state = _uiState.value
+        val exam = state.exams.find { it.id == examId } ?: return
+        val updated = exam.copy(linkActive = !exam.linkActive)
+        viewModelScope.launch {
+            repository.saveExam(updated)
+            if (!state.isOffline) remoteDataSource.upsertExam(updated)
+        }
+        showMessage("${exam.examName} রেজাল্ট লিংক ${if (updated.linkActive) "চালু" else "বন্ধ"} করা হয়েছে")
+    }
+
+    fun addQuestion(
+        type: QuestionType,
+        prompt: String,
+        answer: String,
+        marks: Int,
+        boardRef: String,
+        subjectBn: String = "",
+        className: String = "",
+        boardName: String = "",
+        yearBn: String = "২০২৬",
+        optionA: String = "",
+        optionB: String = "",
+        optionC: String = "",
+        optionD: String = ""
+    ) {
         if (prompt.isBlank()) return
-        val curList = _uiState.value.questions
+        val state = _uiState.value
         val q = QuestionItem(
             id = "Q-${System.currentTimeMillis() % 100000}",
             type = type,
             promptBn = prompt,
-            answerBn = answer.ifBlank { "নমুনা উত্তর" },
+            answerBn = answer.trim(),
             marks = marks.coerceAtLeast(1),
-            boardRef = boardRef,
-            sortOrder = curList.size
+            boardRef = boardRef.ifBlank { listOf(boardName, yearBn).filter { it.isNotBlank() }.joinToString(" ") },
+            subjectBn = subjectBn,
+            className = className,
+            boardName = boardName,
+            yearBn = yearBn,
+            optionA = optionA,
+            optionB = optionB,
+            optionC = optionC,
+            optionD = optionD,
+            sortOrder = state.questions.size
         )
         viewModelScope.launch {
-            repository.saveQuestion(q, curList.size)
+            repository.saveQuestion(q, state.questions.size)
+            if (!state.isOffline) {
+                remoteDataSource.upsertQuestion(q, state.questions.size)
+            }
         }
         showMessage("প্রশ্নপত্র তালিকায় নতুন প্রশ্ন যোগ ও সংরক্ষণ হয়েছে")
     }
 
+    fun updateQuestion(item: QuestionItem) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.saveQuestion(item, item.sortOrder)
+            if (!state.isOffline) remoteDataSource.upsertQuestion(item, item.sortOrder)
+        }
+        showMessage("প্রশ্ন হালনাগাদ হয়েছে")
+    }
+
+    fun duplicateQuestion(id: String) {
+        val state = _uiState.value
+        val src = state.questions.find { it.id == id } ?: return
+        val copyItem = src.copy(
+            id = "Q-${System.currentTimeMillis() % 100000}",
+            sortOrder = state.questions.size
+        )
+        viewModelScope.launch {
+            repository.saveQuestion(copyItem, state.questions.size)
+            if (!state.isOffline) remoteDataSource.upsertQuestion(copyItem, state.questions.size)
+        }
+        showMessage("প্রশ্নটি ডুপ্লিকেট করা হয়েছে")
+    }
+
     fun deleteQuestion(id: String) {
-        viewModelScope.launch { repository.deleteQuestion(id) }
+        val isOffline = _uiState.value.isOffline
+        viewModelScope.launch {
+            repository.deleteQuestion(id)
+            if (!isOffline) remoteDataSource.deleteQuestion(id)
+        }
     }
 
     fun moveQuestionUp(index: Int) {
@@ -946,9 +1197,9 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { repository.reorderQuestions(list) }
     }
 
-    fun addRoutineSlot(dayBn: String, period: Int, timeRange: String, className: String, section: String, subject: String, teacherName: String) {
-        val existing = _uiState.value.routineSlots
-        val conflict = existing.any { it.dayBn == dayBn && it.period == period && it.teacherName == teacherName }
+    fun addRoutineSlot(dayBn: String, period: Int, timeRange: String, className: String, section: String, subject: String, teacherName: String, roomNo: String = "") {
+        val state = _uiState.value
+        val conflict = state.routineSlots.any { it.dayBn == dayBn && it.period == period && it.teacherName == teacherName }
         val newSlot = RoutineSlot(
             id = "R-${System.currentTimeMillis() % 100000}",
             dayBn = dayBn,
@@ -958,114 +1209,357 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
             section = section,
             subject = subject,
             teacherName = teacherName,
+            roomNo = roomNo.trim(),
             hasConflict = conflict
         )
-        viewModelScope.launch { repository.saveRoutineSlot(newSlot) }
+        viewModelScope.launch {
+            repository.saveRoutineSlot(newSlot)
+            if (!state.isOffline) remoteDataSource.upsertRoutineSlot(newSlot)
+        }
         showMessage(if (conflict) "নতুন রুটিন যুক্ত (সতর্কতা: শিক্ষকের সময় সংঘর্ষ পাওয়া গেছে!)" else "নতুন ক্লাস রুটিন সংরক্ষিত হয়েছে")
     }
 
-    fun issueCertificate(typeBn: String, studentId: String) {
-        val student = _uiState.value.students.find { it.id == studentId } ?: return
+    fun updateRoutineSlot(slot: RoutineSlot) {
+        val state = _uiState.value
+        val conflict = state.routineSlots.any { it.id != slot.id && it.dayBn == slot.dayBn && it.period == slot.period && it.teacherName == slot.teacherName }
+        val updated = slot.copy(hasConflict = conflict)
+        viewModelScope.launch {
+            repository.saveRoutineSlot(updated)
+            if (!state.isOffline) remoteDataSource.upsertRoutineSlot(updated)
+        }
+        showMessage("ক্লাস রুটিন হালনাগাদ হয়েছে")
+    }
+
+    fun deleteRoutineSlot(slotId: String) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.deleteRoutineSlot(slotId)
+            if (!state.isOffline) remoteDataSource.deleteRoutineSlot(slotId)
+        }
+        showMessage("রুটিন পিরিয়ড মুছে ফেলা হয়েছে")
+    }
+
+    fun issueCertificate(typeBn: String, studentId: String, purposeBn: String = "", issueDateBn: String = SchoolDateUtil.todayBnSlash()) {
+        val state = _uiState.value
+        val student = state.students.find { it.id == studentId } ?: return
         val cert = CertificateRecord(
-            certNo = "CRT-2026-0${21 + _uiState.value.certificates.size}",
+            certNo = "CRT-2026-${(1 + state.certificates.size).toString().padStart(3, '0')}",
             typeBn = typeBn,
             studentId = student.id,
             studentName = student.nameBn,
             className = student.className,
-            dateBn = SchoolDateUtil.todayBnSlash()
+            dateBn = issueDateBn.ifBlank { SchoolDateUtil.todayBnSlash() },
+            purposeBn = purposeBn.trim()
         )
-        viewModelScope.launch { repository.saveCertificate(cert) }
-        showMessage("$typeBn (${cert.certNo}) তৈরি ও Room ডাটাবেজে সংরক্ষণ সম্পন্ন")
+        viewModelScope.launch {
+            repository.saveCertificate(cert)
+            if (!state.isOffline) remoteDataSource.upsertCertificate(cert)
+        }
+        showMessage("$typeBn (${cert.certNo}) তৈরি ও সংরক্ষণ সম্পন্ন")
     }
 
-    fun sendNotice(title: String, body: String, audience: String) {
+    fun sendNotice(title: String, body: String, audience: String, isPinned: Boolean = false) {
         if (title.isBlank()) return
-        val item = NoticeItem("N-${System.currentTimeMillis() % 100000}", title, body.ifBlank { title }, audience, SchoolDateUtil.todayBnSlash(), false)
-        viewModelScope.launch { repository.saveNotice(item) }
+        val state = _uiState.value
+        val item = NoticeItem("N-${System.currentTimeMillis() % 100000}", title, body.ifBlank { title }, audience, SchoolDateUtil.todayBnSlash(), false, isPinned = isPinned)
+        viewModelScope.launch {
+            repository.saveNotice(item)
+            if (!state.isOffline) remoteDataSource.upsertNotice(item)
+        }
         showMessage("নোটিশ '$audience'-এর কাছে প্রেরিত ও সংরক্ষিত হয়েছে")
     }
 
-    fun sendSmsTemplate(template: String, recipient: String, count: Int) {
-        val item = SmsLogItem("SMS-${System.currentTimeMillis() % 100000}", template, recipient, count, "প্রেরিত (Delivered)", SchoolDateUtil.currentTimeBn())
+    fun updateNotice(item: NoticeItem) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.saveNotice(item)
+            if (!state.isOffline) remoteDataSource.upsertNotice(item)
+        }
+        showMessage("নোটিশ হালনাগাদ হয়েছে")
+    }
+
+    fun toggleNoticePin(noticeId: String) {
+        val state = _uiState.value
+        val n = state.notices.find { it.id == noticeId } ?: return
+        val updated = n.copy(isPinned = !n.isPinned)
+        viewModelScope.launch {
+            repository.saveNotice(updated)
+            if (!state.isOffline) remoteDataSource.upsertNotice(updated)
+        }
+    }
+
+    fun deleteNotice(noticeId: String) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.deleteNotice(noticeId)
+            if (!state.isOffline) remoteDataSource.deleteNotice(noticeId)
+        }
+        showMessage("নোটিশ মুছে ফেলা হয়েছে")
+    }
+
+    fun sendSmsTemplate(template: String, recipient: String, count: Int, messageBody: String = "") {
+        val item = SmsLogItem("SMS-${System.currentTimeMillis() % 100000}", template, recipient, messageBody, count, "SMS অ্যাপ প্রস্তুত", SchoolDateUtil.currentTimeBn())
         viewModelScope.launch { repository.saveSmsLog(item) }
         showMessage("${count.toBn()} জন অভিভাবককে '$template' এসএমএস লগ সংরক্ষিত")
     }
 
     fun toggleClassEnabled(className: String) {
-        val current = _uiState.value.enabledClasses[className] ?: false
+        val state = _uiState.value
+        val current = state.enabledClasses[className] ?: false
         val next = !current
-        viewModelScope.launch { repository.saveSetting("CLASS_$className", next.toString()) }
+        viewModelScope.launch {
+            repository.saveSetting("CLASS_$className", next.toString())
+            if (!state.isOffline) remoteDataSource.upsertSetting("CLASS_$className", next.toString())
+        }
         _uiState.update { cur ->
-            cur.copy(enabledClasses = cur.enabledClasses + (className to next))
+            val cfg = cur.classConfigs[className] ?: ClassConfig(className)
+            cur.copy(
+                enabledClasses = cur.enabledClasses + (className to next),
+                classConfigs = cur.classConfigs + (className to cfg.copy(enabled = next))
+            )
+        }
+    }
+
+    fun updateClassConfig(className: String, enabled: Boolean, capacity: Int, shift: String, sections: List<String>) {
+        val cleanName = className.trim()
+        if (cleanName.isBlank()) return
+        val state = _uiState.value
+        val cleanSections = sections.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf("ক") }
+        viewModelScope.launch {
+            repository.saveSetting("CLASS_$cleanName", enabled.toString())
+            repository.saveSetting("CAP_$cleanName", capacity.toString())
+            repository.saveSetting("SHIFT_$cleanName", shift)
+            repository.saveSetting("SEC_$cleanName", cleanSections.joinToString(","))
+            if (!state.isOffline) {
+                remoteDataSource.upsertSetting("CLASS_$cleanName", enabled.toString())
+                remoteDataSource.upsertSetting("CAP_$cleanName", capacity.toString())
+                remoteDataSource.upsertSetting("SHIFT_$cleanName", shift)
+                remoteDataSource.upsertSetting("SEC_$cleanName", cleanSections.joinToString(","))
+            }
+        }
+        _uiState.update { cur ->
+            val existing = cur.classConfigs[cleanName] ?: ClassConfig(cleanName)
+            cur.copy(
+                enabledClasses = cur.enabledClasses + (cleanName to enabled),
+                classConfigs = cur.classConfigs + (cleanName to existing.copy(enabled = enabled, capacity = capacity, shift = shift, sections = cleanSections)),
+                snackbarMessage = "$cleanName কনফিগারেশন সংরক্ষিত হয়েছে"
+            )
         }
     }
 
     fun togglePermission(permName: String) {
-        val current = _uiState.value.customPermissions[permName] ?: false
+        val state = _uiState.value
+        val current = state.customPermissions[permName] ?: false
         val next = !current
-        viewModelScope.launch { repository.saveSetting("PERM_$permName", next.toString()) }
+        viewModelScope.launch {
+            repository.saveSetting("PERM_$permName", next.toString())
+            if (!state.isOffline) remoteDataSource.upsertSetting("PERM_$permName", next.toString())
+        }
         _uiState.update { cur ->
             cur.copy(customPermissions = cur.customPermissions + (permName to next))
         }
     }
 
     fun syncAllNow() {
-        viewModelScope.launch { repository.syncAllPending() }
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.syncAllPending()
+            remoteDataSource.upsertSchool(state.schoolProfile, state.isResultPublished)
+            state.cachedUsers.forEach { if (it.email.isNotBlank()) remoteDataSource.upsertAuthorizedStaff(it) }
+            state.students.forEach { remoteDataSource.upsertStudent(it) }
+            state.teachers.forEach { remoteDataSource.upsertTeacher(it) }
+            state.exams.forEach { remoteDataSource.upsertExam(it) }
+            state.receipts.forEach { remoteDataSource.upsertFeeReceipt(it) }
+            remoteDataSource.upsertMarks(state.marksRows, state.isResultPublished)
+            state.notices.forEach { remoteDataSource.upsertNotice(it) }
+            state.routineSlots.forEach { remoteDataSource.upsertRoutineSlot(it) }
+            state.questions.forEachIndexed { idx, q -> remoteDataSource.upsertQuestion(q, idx) }
+            if (state.allAttendanceRecords.isNotEmpty()) {
+                remoteDataSource.upsertAttendanceBatch(state.allAttendanceRecords)
+            }
+            state.certificates.forEach { remoteDataSource.upsertCertificate(it) }
+        }
         _uiState.update { cur ->
             cur.copy(
                 isOffline = false,
-                previewMode = UiPreviewMode.NORMAL,
-                snackbarMessage = "সকল অফলাইন ড্রাফট Room ডাটাবেজ থেকে সিঙ্ক সম্পন্ন হয়েছে"
+                snackbarMessage = "সকল তথ্য Room ও Firebase Firestore-এ সিঙ্ক সম্পন্ন হয়েছে"
             )
         }
     }
 
-    fun addTeacher(name: String, subject: String, mobile: String, assignedClass: String, salary: Int) {
+    fun addTeacher(
+        name: String,
+        subject: String,
+        mobile: String,
+        email: String,
+        address: String = "",
+        assignedClass: String,
+        salary: Int,
+        joiningDate: String = SchoolDateUtil.todayBnSlash(),
+        photoPath: String? = null
+    ) {
         if (name.isBlank()) return
+        val state = _uiState.value
+        val cleanEmail = email.trim().lowercase()
+        val nextNum = (state.teachers.mapNotNull { it.id.substringAfterLast('-').toIntOrNull() }.maxOrNull() ?: 0) + 1
         val newTeacher = TeacherRecord(
-            id = "TCH-0${_uiState.value.teachers.size + 1}",
-            nameBn = name,
-            subjectBn = subject.ifBlank { "সাধারণ বিষয়" },
-            mobile = mobile.ifBlank { "০১৭০০-০০০০০০" },
-            assignedClasses = listOf(assignedClass),
+            id = "TCH-${nextNum.toString().padStart(2, '0')}",
+            nameBn = name.trim(),
+            subjectBn = subject.trim(),
+            mobile = mobile.trim(),
+            email = cleanEmail,
+            address = address.trim(),
+            assignedClasses = if (assignedClass.isNotBlank()) listOf(assignedClass) else emptyList(),
             attendancePercent = 100,
             salaryAmount = salary,
             salaryStatus = "সক্রিয়",
-            joiningDate = SchoolDateUtil.todayBnSlash(),
+            joiningDate = joiningDate.ifBlank { SchoolDateUtil.todayBnSlash() },
             accountActive = true,
             timeInToday = SchoolDateUtil.currentTimeBn(),
             timeOutToday = "—",
-            todayStatus = AttendanceStatus.PRESENT
+            todayStatus = AttendanceStatus.PRESENT,
+            photoPath = photoPath
         )
-        viewModelScope.launch { repository.saveTeacher(newTeacher) }
-        showMessage("শিক্ষক '$name' যুক্ত এবং Room ডাটাবেজে সংরক্ষিত হয়েছে")
+        viewModelScope.launch {
+            repository.saveTeacher(newTeacher)
+            if (!state.isOffline) {
+                remoteDataSource.upsertTeacher(newTeacher)
+            }
+            if (cleanEmail.contains("@")) {
+                val staffUser = UserEntity(
+                    userId = "USR-TCH-${cleanEmail.hashCode().and(0xFFFF)}",
+                    schoolId = FirebaseSchoolDataSource.DEFAULT_SCHOOL_ID,
+                    fullNameBn = newTeacher.nameBn,
+                    designationBn = "${newTeacher.subjectBn} শিক্ষক",
+                    mobile = newTeacher.mobile,
+                    email = cleanEmail,
+                    roleCode = RoleManager.ROLE_TEACHER,
+                    isActive = true,
+                    assignedClassesCsv = assignedClass,
+                    passwordHash = ""
+                )
+                repository.upsertStaffUser(staffUser)
+                if (!state.isOffline) {
+                    remoteDataSource.upsertAuthorizedStaff(staffUser)
+                }
+            }
+        }
+        val msg = if (cleanEmail.contains("@")) {
+            "শিক্ষক '$name' যুক্ত ও Gmail ($cleanEmail) অনুমোদিত হয়েছে"
+        } else {
+            "শিক্ষক '$name' যুক্ত এবং সংরক্ষিত হয়েছে"
+        }
+        showMessage(msg)
     }
 
-    fun updateClassFee(className: String, monthlyFee: Int) {
-        viewModelScope.launch { repository.saveSetting("FEE_$className", monthlyFee.toString()) }
+    fun addAuthorizedStaff(fullName: String, email: String, mobile: String, role: UserRole) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+            showMessage("অনুগ্রহ করে সঠিক Gmail / ইমেইল লিখুন")
+            return
+        }
+        val state = _uiState.value
+        val staffUser = UserEntity(
+            userId = "USR-${cleanEmail.hashCode().and(0xFFFF)}",
+            schoolId = FirebaseSchoolDataSource.DEFAULT_SCHOOL_ID,
+            fullNameBn = fullName.trim().ifBlank { cleanEmail.substringBefore("@") },
+            designationBn = role.designationBn,
+            mobile = mobile.trim(),
+            email = cleanEmail,
+            roleCode = RoleManager.roleConstantFor(role),
+            isActive = true,
+            assignedClassesCsv = "সকল শ্রেণি",
+            passwordHash = ""
+        )
+        viewModelScope.launch {
+            repository.upsertStaffUser(staffUser)
+            if (!state.isOffline) {
+                remoteDataSource.upsertAuthorizedStaff(staffUser)
+            }
+        }
+        showMessage("${staffUser.fullNameBn} (${role.titleBn}) — $cleanEmail অনুমোদিত তালিকায় যুক্ত হয়েছে")
+    }
+
+    fun toggleStaffActive(email: String, active: Boolean) {
+        val state = _uiState.value
+        val user = state.cachedUsers.find { it.email.equals(email, ignoreCase = true) } ?: return
+        val updated = user.copy(isActive = active)
+        viewModelScope.launch {
+            repository.upsertStaffUser(updated)
+            if (!state.isOffline) remoteDataSource.upsertAuthorizedStaff(updated)
+        }
+        showMessage("${user.fullNameBn} ${if (active) "সক্রিয়" else "নিষ্ক্রিয়"} করা হয়েছে")
+    }
+
+    fun updateClassFees(className: String, monthlyFee: Int, admissionFee: Int = 2500, examFee: Int = 400) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.saveSetting("FEE_$className", monthlyFee.toString())
+            repository.saveSetting("ADMFEE_$className", admissionFee.toString())
+            repository.saveSetting("EXAMFEE_$className", examFee.toString())
+            if (!state.isOffline) {
+                remoteDataSource.upsertSetting("FEE_$className", monthlyFee.toString())
+                remoteDataSource.upsertSetting("ADMFEE_$className", admissionFee.toString())
+                remoteDataSource.upsertSetting("EXAMFEE_$className", examFee.toString())
+            }
+        }
         _uiState.update { cur ->
+            val cfg = cur.classConfigs[className] ?: ClassConfig(className)
             cur.copy(
                 monthlyFeePerClass = cur.monthlyFeePerClass + (className to monthlyFee),
-                snackbarMessage = "$className মাসিক বেতন ৳${monthlyFee.toBn()} সংরক্ষিত"
+                admissionFeePerClass = cur.admissionFeePerClass + (className to admissionFee),
+                examFeePerClass = cur.examFeePerClass + (className to examFee),
+                classConfigs = cur.classConfigs + (className to cfg.copy(monthlyFee = monthlyFee, admissionFee = admissionFee, examFee = examFee)),
+                snackbarMessage = "$className ফি কাঠামো (মাসিক ৳${monthlyFee.toBn()}) সংরক্ষিত"
             )
         }
     }
 
-    fun updateSchoolProfile(name: String, eiin: String, phone: String, address: String, principalName: String = _uiState.value.schoolProfile.principalName) {
-        val updated = _uiState.value.schoolProfile.copy(
-            nameBn = name.ifBlank { _uiState.value.schoolProfile.nameBn },
-            eiin = eiin.ifBlank { _uiState.value.schoolProfile.eiin },
-            phone = phone.ifBlank { _uiState.value.schoolProfile.phone },
-            addressBn = address.ifBlank { _uiState.value.schoolProfile.addressBn },
-            principalName = principalName.ifBlank { _uiState.value.schoolProfile.principalName }
+    fun updateSchoolProfile(
+        name: String,
+        eiin: String,
+        phone: String,
+        address: String,
+        principalName: String = _uiState.value.schoolProfile.principalName,
+        institutionType: String = _uiState.value.schoolProfile.institutionType,
+        academicYear: String = _uiState.value.schoolProfile.academicYear
+    ) {
+        val state = _uiState.value
+        val updated = state.schoolProfile.copy(
+            nameBn = name.trim().ifBlank { state.schoolProfile.nameBn },
+            institutionType = institutionType.trim().ifBlank { state.schoolProfile.institutionType },
+            eiin = eiin.trim(),
+            phone = phone.trim(),
+            addressBn = address.trim(),
+            principalName = principalName.trim(),
+            academicYear = academicYear.trim().ifBlank { state.schoolProfile.academicYear }
         )
-        viewModelScope.launch { repository.updateSchool(updated) }
+        viewModelScope.launch {
+            repository.updateSchool(updated)
+            if (!state.isOffline) remoteDataSource.upsertSchool(updated, state.isResultPublished)
+        }
         _uiState.update { cur ->
-            cur.copy(schoolProfile = updated, snackbarMessage = "প্রতিষ্ঠানের তথ্য Room ডাটাবেজে সংরক্ষিত হয়েছে")
+            cur.copy(schoolProfile = updated, snackbarMessage = "প্রতিষ্ঠানের তথ্য Room ও ক্লাউডে সংরক্ষিত হয়েছে")
         }
     }
 
-    // Real Document Preview, PDF Export, PrintManager, and CSV Export
+    fun updateSchoolLogo(uri: Uri) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                SchoolMediaHelper.saveAvatarFromUri(getApplication(), uri, "SCHOOL_LOGO")
+            }
+            if (path != null) {
+                val updated = state.schoolProfile.copy(logoPath = path)
+                repository.updateSchool(updated)
+                _uiState.update { it.copy(schoolProfile = updated) }
+                showMessage("বিদ্যালয়ের লোগো সংরক্ষিত হয়েছে")
+            } else {
+                showMessage("লোগো সংরক্ষণ করা যায়নি")
+            }
+        }
+    }
+
     fun openDocumentPreview(doc: DocumentPreviewData) {
         _uiState.update { it.copy(activeDocumentPreview = doc) }
     }
@@ -1095,6 +1589,45 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         )
         result.onFailure {
             showMessage("প্রিন্ট সেবা চালু করা যায়নি")
+        }
+    }
+
+    fun downloadQrPng(title: String, url: String) {
+        val result = SchoolDocumentEngine.generateQrBitmapAndShare(
+            context = getApplication(),
+            school = _uiState.value.schoolProfile,
+            title = title,
+            url = url
+        )
+        result.onSuccess {
+            showMessage("QR কোড PNG তৈরি ও ডাউনলোডের জন্য প্রস্তুত")
+        }.onFailure {
+            showMessage("QR কোড ডাউনলোড করা যায়নি")
+        }
+    }
+
+    fun exportOmrPdf(title: String, questionCount: Int = 100) {
+        val result = SchoolDocumentEngine.generateOmrPdfAndShare(
+            context = getApplication(),
+            school = _uiState.value.schoolProfile,
+            title = title,
+            questionCount = questionCount
+        )
+        result.onSuccess {
+            showMessage("OMR উত্তরপত্র PDF ডাউনলোড প্রস্তুত")
+        }.onFailure {
+            showMessage("OMR PDF তৈরি করা যায়নি")
+        }
+    }
+
+    fun printOmrSheet(title: String, questionCount: Int = 100) {
+        SchoolDocumentEngine.printOmrSheet(
+            context = getApplication(),
+            school = _uiState.value.schoolProfile,
+            title = title,
+            questionCount = questionCount
+        ).onFailure {
+            showMessage("OMR প্রিন্ট চালু করা যায়নি")
         }
     }
 

@@ -3,21 +3,17 @@
     <!-- App Identity -->
     <string name="app_name">স্কুল ম্যানেজ</string>
     <string name="app_tagline">বাংলাদেশ স্কুল ম্যানেজমেন্ট সিস্টেম</string>
-    <string name="app_single_app_badge">একক অ্যাপ • অ্যাডমিন ও শিক্ষক</string>
+    <string name="app_single_app_badge">একক অ্যাপ • অ্যাডমিন, শিক্ষক ও শিক্ষার্থী</string>
     <string name="app_parent_ready_badge">ফিউচার প্যারেন্ট অ্যাপ প্রস্তুত</string>
 
     <!-- Authentication & Role Gateway -->
     <string name="auth_title">অ্যাকাউন্টে প্রবেশ করুন</string>
-    <string name="auth_subtitle">অ্যাডমিন, প্রধান শিক্ষক, অফিস, হিসাবরক্ষক ও শিক্ষকদের জন্য অভিন্ন নিরাপদ লগইন</string>
-    <string name="auth_tab_credentials">পাসওয়ার্ড লগইন</string>
-    <string name="auth_tab_rbac_preview">রোল প্রিভিউ (RBAC)</string>
-    <string name="auth_identifier_label">মোবাইল নম্বর বা ইউজার আইডি</string>
-    <string name="auth_password_label">পাসওয়ার্ড</string>
-    <string name="auth_forgot_password">পাসওয়ার্ড ভুলে গেছেন?</string>
-    <string name="auth_login_cta">%1$s হিসেবে প্রবেশ করুন</string>
-    <string name="auth_recovery_title">পাসওয়ার্ড পুনরুদ্ধার</string>
-    <string name="auth_recovery_desc">নিবন্ধিত মোবাইল নম্বরে ওটিপি (OTP) পাঠানো হবে অথবা সুপার অ্যাডমিনের মাধ্যমে পাসওয়ার্ড রিসেট করা যাবে।</string>
-    <string name="auth_send_otp">ওটিপি পাঠান</string>
+    <string name="auth_subtitle">অ্যাডমিন, শিক্ষক ও শিক্ষার্থীদের জন্য নির্ধারিত ইমেইল ও গুগল সাইন-ইন</string>
+    <string name="auth_email_signin_cta">ইমেইল দিয়ে সাইন-ইন লিংক পাঠান</string>
+    <string name="auth_google_signin_cta">Google দিয়ে প্রবেশ করুন</string>
+    <string name="auth_google_signing_in">যাচাই করা হচ্ছে…</string>
+    <string name="auth_unauthorized_title">প্রবেশাধিকার অনুমোদিত নয়</string>
+    <string name="auth_unauthorized_desc">এই ইমেইল (%1$s) বিদ্যালয়ের অনুমোদিত অ্যাডমিন, শিক্ষক বা শিক্ষার্থী তালিকায় নেই। অ্যাডমিনের মাধ্যমে ইমেইল যুক্ত করে আবার চেষ্টা করুন।</string>
     <string name="auth_cancel">বাতিল</string>
 
     <!-- RBAC Roles -->
@@ -33,11 +29,14 @@
     <string name="role_teacher_desc">নির্ধারিত শ্রেণি, হাজিরা ও নম্বর</string>
     <string name="role_custom_staff">কাস্টম স্টাফ</string>
     <string name="role_custom_staff_desc">নির্ধারিত অনুমোদিত অনুমতি</string>
+    <string name="role_student">শিক্ষার্থী</string>
+    <string name="role_student_desc">নিজস্ব ড্যাশবোর্ড, ফলাফল ও রুটিন</string>
     <string name="role_switch_title">রোল পরিবর্তন করুন (RBAC)</string>
 
     <!-- Bottom Navigation / Rail -->
     <string name="nav_dashboard">ড্যাশবোর্ড</string>
     <string name="nav_teacher_home">শিক্ষক হোম</string>
+    <string name="nav_student_home">শিক্ষার্থী হোম</string>
     <string name="nav_students">শিক্ষার্থী</string>
     <string name="nav_attendance">হাজিরা</string>
     <string name="nav_fees">ফি ও হিসাব</string>

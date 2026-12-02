@@ -256,14 +256,13 @@ fun ExecutiveHeroCommandCard(
                         border = BorderStroke(2.dp, AcademicAmberContainer),
                         modifier = Modifier.size(54.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_school_crest),
+                        AvatarImage(
+                            photoPath = school.logoPath,
+                            fallbackResId = R.drawable.img_school_crest,
                             contentDescription = school.nameBn,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(3.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                            size = 54.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.padding(3.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -889,10 +888,13 @@ fun RealDocumentPreviewDialog(
                                     .padding(14.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.img_school_crest),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White)
+                                    AvatarImage(
+                                        photoPath = school.logoPath,
+                                        fallbackResId = R.drawable.img_school_crest,
+                                        contentDescription = school.nameBn,
+                                        size = 40.dp,
+                                        shape = CircleShape,
+                                        modifier = Modifier.background(Color.White, CircleShape)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(school.nameBn, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

@@ -1,5 +1,42 @@
 package com.example.model
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.IgnoreExtraProperties
+
+enum class AppThemeMode(val labelBn: String) {
+    SYSTEM("সিস্টেম অটো (Dynamic)"),
+    LIGHT("লাইট মোড"),
+    DARK("ডার্ক মোড");
+
+    fun resolveDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+}
+
+enum class FirestoreUserRole(val labelBn: String) {
+    ADMIN("অ্যাডমিন"),
+    TEACHER("শিক্ষক"),
+    STUDENT("শিক্ষার্থী")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SchoolUserProfile(
+    val uid: String = "",
+    val schoolId: String = "SCH-DHAKA-108421",
+    val email: String = "",
+    val displayName: String = "",
+    val role: String = FirestoreUserRole.STUDENT.name,
+    val roleCode: String = "STUDENT",
+    val studentId: String = "",
+    val assignedClasses: List<String> = emptyList(),
+    val isActive: Boolean = true,
+    val updatedAt: Timestamp? = null
+)
+
 enum class UserRole(
     val titleBn: String,
     val subtitleBn: String,
@@ -10,47 +47,55 @@ enum class UserRole(
     SUPER_ADMIN(
         titleBn = "সুপার অ্যাডমিন",
         subtitleBn = "প্রতিষ্ঠান মালিক • পূর্ণ নিয়ন্ত্রণ",
-        staffNameBn = "মোঃ রফিকুল ইসলাম",
+        staffNameBn = "সুপার অ্যাডমিন",
         designationBn = "প্রতিষ্ঠাতা ও অ্যাডমিন",
         badgeCode = "ADMIN"
     ),
     PRINCIPAL(
         titleBn = "প্রধান শিক্ষক",
         subtitleBn = "শিক্ষা ও ফলাফল অনুমোদন",
-        staffNameBn = "ড. সালমা খাতুন",
+        staffNameBn = "প্রধান শিক্ষক",
         designationBn = "প্রধান শিক্ষক",
         badgeCode = "HEAD"
     ),
     OFFICE(
         titleBn = "অফিস সহকারী",
         subtitleBn = "ভর্তি, শিক্ষার্থী ও রসিদ",
-        staffNameBn = "তানভীর আহমেদ",
+        staffNameBn = "অফিস সহকারী",
         designationBn = "অফিস অ্যাডমিন",
         badgeCode = "OFFICE"
     ),
     ACCOUNTANT(
         titleBn = "হিসাবরক্ষক",
         subtitleBn = "বেতন আদায়, বকেয়া ও আয়-ব্যয়",
-        staffNameBn = "কামরুল হাসান",
+        staffNameBn = "হিসাবরক্ষক",
         designationBn = "প্রধান হিসাবরক্ষক",
         badgeCode = "ACCNT"
     ),
     TEACHER(
         titleBn = "শিক্ষক",
         subtitleBn = "নির্ধারিত শ্রেণি, হাজিরা ও নম্বর",
-        staffNameBn = "ফারজানা ইয়াসমিন",
-        designationBn = "সহকারী শিক্ষক (গণিত ও বিজ্ঞান)",
+        staffNameBn = "শিক্ষক",
+        designationBn = "সহকারী শিক্ষক",
         badgeCode = "TEACH"
     ),
     CUSTOM_STAFF(
         titleBn = "কাস্টম স্টাফ",
         subtitleBn = "নির্ধারিত অনুমোদিত অনুমতি",
-        staffNameBn = "মাহমুদুল হক",
-        designationBn = "পরীক্ষা ও সনদ সমন্বয়ক",
+        staffNameBn = "কাস্টম স্টাফ",
+        designationBn = "স্টাফ সদস্য",
         badgeCode = "STAFF"
+    ),
+    STUDENT(
+        titleBn = "শিক্ষার্থী",
+        subtitleBn = "নিজস্ব হাজিরা, রুটিন ও ফলাফল",
+        staffNameBn = "শিক্ষার্থী",
+        designationBn = "নিবন্ধিত শিক্ষার্থী",
+        badgeCode = "STUDENT"
     );
 
     val isTeacherOnly: Boolean get() = this == TEACHER
+    val isStudentOnly: Boolean get() = this == STUDENT
     val canAccessAdmission: Boolean get() = this in setOf(SUPER_ADMIN, PRINCIPAL, OFFICE)
     val canAccessFees: Boolean get() = this in setOf(SUPER_ADMIN, OFFICE, ACCOUNTANT)
     val canPublishResults: Boolean get() = this in setOf(SUPER_ADMIN, PRINCIPAL)
@@ -84,13 +129,6 @@ enum class SubScreen(val titleBn: String) {
     SYNC_QUEUE("অফলাইন ও সিঙ্ক স্ট্যাটাস")
 }
 
-enum class UiPreviewMode(val labelBn: String) {
-    NORMAL("স্বাভাবিক"),
-    LOADING("লোডিং"),
-    OFFLINE("অফলাইন"),
-    EMPTY("খালি অবস্থা")
-}
-
 enum class AttendanceStatus(val labelBn: String) {
     PRESENT("উপস্থিত"),
     ABSENT("অনুপস্থিত"),
@@ -99,8 +137,8 @@ enum class AttendanceStatus(val labelBn: String) {
 
 enum class PaymentMethod(val labelBn: String) {
     CASH("নগদ (Cash)"),
-    BKASH("বিকাশ (ম্যানুয়াল)"),
-    NAGAD("নগদ (ম্যানুয়াল)")
+    BKASH("বিকাশ (bKash)"),
+    NAGAD("নগদ (Nagad)")
 }
 
 enum class FeeStatus(val labelBn: String) {
@@ -112,6 +150,8 @@ enum class FeeStatus(val labelBn: String) {
 data class StudentRecord(
     val id: String,
     val registrationNo: String,
+    val abedonNumber: String = "",
+    val abedonPin: String = "",
     val nameBn: String,
     val roll: Int,
     val className: String,
@@ -134,8 +174,12 @@ data class StudentRecord(
     val monthlyFee: Int,
     val paidThisMonth: Int,
     val totalDue: Int,
+    val advanceBalance: Int = 0,
+    val waiverAmount: Int = 0,
     val status: String = "সক্রিয়",
-    val photoPath: String? = null
+    val admissionDateBn: String = "",
+    val photoPath: String? = null,
+    val birthCertPhotoPath: String? = null
 ) {
     val feeStatus: FeeStatus
         get() = when {
@@ -160,6 +204,8 @@ data class TeacherRecord(
     val nameBn: String,
     val subjectBn: String,
     val mobile: String,
+    val email: String = "",
+    val address: String = "",
     val assignedClasses: List<String>,
     val attendancePercent: Int,
     val salaryAmount: Int,
@@ -181,8 +227,34 @@ data class RoutineSlot(
     val section: String,
     val subject: String,
     val teacherName: String,
+    val roomNo: String = "",
     val hasConflict: Boolean = false
 )
+
+data class ClassConfig(
+    val className: String,
+    val enabled: Boolean = true,
+    val sections: List<String> = listOf("ক", "খ"),
+    val capacity: Int = 45,
+    val shift: String = "প্রভাতি",
+    val monthlyFee: Int = 700,
+    val admissionFee: Int = 2500,
+    val examFee: Int = 400
+)
+
+data class ExamRecord(
+    val id: String,
+    val examName: String,
+    val examType: String = "বার্ষিক",
+    val academicYear: String = "২০২৬",
+    val className: String = "",
+    val examDateBn: String = "",
+    val status: String = "DRAFT", // DRAFT or PUBLISHED
+    val resultLink: String = "",
+    val linkActive: Boolean = true
+) {
+    val isPublished: Boolean get() = status == "PUBLISHED"
+}
 
 data class FeeReceipt(
     val receiptNo: String,
@@ -195,6 +267,8 @@ data class FeeReceipt(
     val totalFee: Int,
     val paidAmount: Int,
     val remainingDue: Int,
+    val waiverAmount: Int = 0,
+    val transactionId: String = "",
     val method: PaymentMethod,
     val dateBn: String,
     val receiverName: String,
@@ -205,31 +279,45 @@ data class MarkEntryRow(
     val studentId: String,
     val nameBn: String,
     val roll: Int,
-    val examName: String = "বার্ষিক পরীক্ষা ২০২৬",
-    val subjectName: String = "গণিত",
+    val examName: String = "",
+    val subjectName: String = "",
     val fullMarks: Int = 100,
     val obtainedMarks: Int,
     val isDraft: Boolean = false
 ) {
+    val percent: Int
+        get() = if (fullMarks > 0) (obtainedMarks * 100) / fullMarks else 0
+
+    val gpaValue: Double
+        get() = when {
+            percent >= 80 -> 5.0
+            percent >= 70 -> 4.0
+            percent >= 60 -> 3.5
+            percent >= 50 -> 3.0
+            percent >= 40 -> 2.0
+            percent >= 33 -> 1.0
+            else -> 0.0
+        }
+
     val gpa: String
         get() = when {
-            obtainedMarks >= 80 -> "৫.০০"
-            obtainedMarks >= 70 -> "৪.০০"
-            obtainedMarks >= 60 -> "৩.৫০"
-            obtainedMarks >= 50 -> "৩.০০"
-            obtainedMarks >= 40 -> "২.০০"
-            obtainedMarks >= 33 -> "১.০০"
+            percent >= 80 -> "৫.০০"
+            percent >= 70 -> "৪.০০"
+            percent >= 60 -> "৩.৫০"
+            percent >= 50 -> "৩.০০"
+            percent >= 40 -> "২.০০"
+            percent >= 33 -> "১.০০"
             else -> "০.০০"
         }
 
     val grade: String
         get() = when {
-            obtainedMarks >= 80 -> "A+"
-            obtainedMarks >= 70 -> "A"
-            obtainedMarks >= 60 -> "A-"
-            obtainedMarks >= 50 -> "B"
-            obtainedMarks >= 40 -> "C"
-            obtainedMarks >= 33 -> "D"
+            percent >= 80 -> "A+"
+            percent >= 70 -> "A"
+            percent >= 60 -> "A-"
+            percent >= 50 -> "B"
+            percent >= 40 -> "C"
+            percent >= 33 -> "D"
             else -> "F"
         }
 }
@@ -247,6 +335,14 @@ data class QuestionItem(
     val answerBn: String,
     val marks: Int,
     val boardRef: String = "",
+    val subjectBn: String = "",
+    val className: String = "",
+    val boardName: String = "",
+    val yearBn: String = "২০২৬",
+    val optionA: String = "",
+    val optionB: String = "",
+    val optionC: String = "",
+    val optionD: String = "",
     val sortOrder: Int = 0
 )
 
@@ -256,7 +352,8 @@ data class CertificateRecord(
     val studentId: String,
     val studentName: String,
     val className: String,
-    val dateBn: String
+    val dateBn: String,
+    val purposeBn: String = ""
 )
 
 data class NoticeItem(
@@ -265,13 +362,15 @@ data class NoticeItem(
     val bodyBn: String,
     val audienceBn: String,
     val dateBn: String,
-    val hasAttachment: Boolean
+    val hasAttachment: Boolean,
+    val isPinned: Boolean = false
 )
 
 data class SmsLogItem(
     val id: String,
     val templateBn: String,
     val recipientBn: String,
+    val messageBody: String = "",
     val count: Int,
     val statusBn: String,
     val timeBn: String
@@ -286,12 +385,14 @@ data class SyncQueueItem(
 )
 
 data class SchoolProfile(
-    val nameBn: String = "আদর্শ বিদ্যাপীঠ, ঢাকা",
-    val eiin: String = "১০৮৪২১",
-    val addressBn: String = "মিরপুর-১০, ঢাকা-১২১৬",
-    val phone: String = "০১৭১১-২২৩৩৪৪",
-    val principalName: String = "ড. সালমা খাতুন",
-    val academicYear: String = "২০২৬"
+    val nameBn: String = "আমার বিদ্যালয়",
+    val institutionType: String = "স্কুল",
+    val eiin: String = "",
+    val addressBn: String = "",
+    val phone: String = "",
+    val principalName: String = "",
+    val academicYear: String = "২০২৬",
+    val logoPath: String? = null
 )
 
 data class DocumentPreviewData(

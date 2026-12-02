@@ -42,7 +42,6 @@ import com.example.viewmodel.toBn
 @Composable
 fun DashboardScreen(
     state: SchoolUiState,
-    onSelectPreviewMode: (UiPreviewMode) -> Unit,
     onSelectTab: (MainTab) -> Unit,
     onOpenSubScreen: (SubScreen) -> Unit,
     onOpenStudentProfile: (String) -> Unit,
@@ -59,6 +58,11 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         when (route) {
+            DashboardRoute.STUDENT_DASHBOARD -> StudentDashboardContent(
+                state = state,
+                onOpenSubScreen = onOpenSubScreen,
+                onSyncNow = onSyncNow
+            )
             DashboardRoute.TEACHER_DASHBOARD -> TeacherDashboardContent(
                 state = state,
                 onSelectTab = onSelectTab,
@@ -69,7 +73,6 @@ fun DashboardScreen(
             DashboardRoute.FINANCE_DASHBOARD -> ExecutiveDashboardContent(
                 state = state,
                 isFinanceFocused = route == DashboardRoute.FINANCE_DASHBOARD,
-                onSelectPreviewMode = onSelectPreviewMode,
                 onSelectTab = onSelectTab,
                 onOpenSubScreen = onOpenSubScreen,
                 onOpenStudentProfile = onOpenStudentProfile,
@@ -84,7 +87,6 @@ fun DashboardScreen(
 private fun ExecutiveDashboardContent(
     state: SchoolUiState,
     isFinanceFocused: Boolean,
-    onSelectPreviewMode: (UiPreviewMode) -> Unit,
     onSelectTab: (MainTab) -> Unit,
     onOpenSubScreen: (SubScreen) -> Unit,
     onOpenStudentProfile: (String) -> Unit,
@@ -94,15 +96,16 @@ private fun ExecutiveDashboardContent(
     val pendingSync = state.syncQueue.count { it.statusBn != "সিঙ্ক সম্পন্ন" }
 
     // Real metrics calculated directly from Room entities
+    val todaySlash = remember { SchoolDateUtil.todayBnSlash() }
     val totalStudents = state.students.size
-    val presentStudents = state.studentAttendanceMap.values.count { it == AttendanceStatus.PRESENT || it == AttendanceStatus.LATE }
-    val absentStudents = state.studentAttendanceMap.values.count { it == AttendanceStatus.ABSENT }
+    val presentStudents = state.liveAttendanceLogs.count { it.status == AttendanceStatus.PRESENT || it.status == AttendanceStatus.LATE }
+    val absentStudents = state.liveAttendanceLogs.count { it.status == AttendanceStatus.ABSENT }
     val attendanceRate = if (totalStudents > 0) (presentStudents * 100) / totalStudents else 0
     val totalDue = state.students.sumOf { it.totalDue }
     val totalCollected = state.receipts.sumOf { it.paidAmount }
     val totalTeachers = state.teachers.size
     val presentTeachers = state.teachers.count { it.todayStatus != AttendanceStatus.ABSENT }
-    val recentAdmissions = state.students.count { it.status.contains("ড্রাফট") || it.id.endsWith("008") || it.id.endsWith("009") }.coerceAtLeast(1)
+    val recentAdmissions = state.students.count { it.admissionDateBn == todaySlash }
 
     ExecutiveHeroCommandCard(
         school = state.schoolProfile,
@@ -126,53 +129,17 @@ private fun ExecutiveDashboardContent(
         )
     }
 
-    // Compact UI State Inspector
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("প্রিভিউ মোড:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        UiPreviewMode.entries.forEach { mode ->
-            FilterChip(
-                selected = state.previewMode == mode,
-                onClick = { onSelectPreviewMode(mode) },
-                label = { Text(mode.labelBn, style = MaterialTheme.typography.labelSmall) }
-            )
-        }
-    }
-
-    when (state.previewMode) {
-        UiPreviewMode.LOADING -> {
-            LoadingSkeletonList()
-            return
-        }
-        UiPreviewMode.EMPTY -> {
-            EmptyStateCard(
-                icon = Icons.Outlined.PersonAdd,
-                title = "আজকের কোনো নতুন তথ্য পাওয়া যায়নি",
-                subtitle = "নতুন ভর্তি বা হাজিরা যুক্ত করলে এখানে তাৎক্ষণিক পরিসংখ্যান দেখা যাবে।",
-                actionLabel = stringResource(R.string.action_new_admission),
-                onAction = { onOpenSubScreen(SubScreen.ADMISSION_WIZARD) }
-            )
-            return
-        }
-        else -> Unit
-    }
-
     // Bento Institutional KPI Grid (Real Live Counts)
     SectionHeader(title = stringResource(R.string.dashboard_summary_title))
     val stats = listOf(
-        StatData(stringResource(R.string.kpi_total_students), "${totalStudents.toBn()} জন", "সক্রিয়", Icons.Rounded.Groups, EmeraldPrimary, 1f) { onSelectTab(MainTab.STUDENTS) },
+        StatData(stringResource(R.string.kpi_total_students), "${totalStudents.toBn()} জন", "সক্রিয়", Icons.Rounded.Groups, EmeraldPrimary, if (totalStudents > 0) 1f else 0f) { onSelectTab(MainTab.STUDENTS) },
         StatData(stringResource(R.string.kpi_present_students), "${presentStudents.toBn()} জন", "${attendanceRate.toBn()}%", Icons.Rounded.CheckCircle, StatusPresentGreen, attendanceRate / 100f) { onSelectTab(MainTab.ATTENDANCE) },
-        StatData(stringResource(R.string.kpi_today_collection), "৳ ${totalCollected.toBn()}", "${state.receipts.size.toBn()} রসিদ", Icons.Rounded.Payments, EmeraldVibrant, 0.82f) { onSelectTab(MainTab.FEES) },
+        StatData(stringResource(R.string.kpi_today_collection), "৳ ${totalCollected.toBn()}", "${state.receipts.size.toBn()} রসিদ", Icons.Rounded.Payments, EmeraldVibrant, if (totalCollected + totalDue > 0) totalCollected.toFloat() / (totalCollected + totalDue) else 0f) { onSelectTab(MainTab.FEES) },
         StatData(stringResource(R.string.kpi_total_due), "৳ ${totalDue.toBn()}", "বকেয়া", Icons.Rounded.PendingActions, StatusLateAmber, if (totalCollected + totalDue > 0) totalDue.toFloat() / (totalCollected + totalDue) else 0f) { onSelectTab(MainTab.FEES) },
         StatData(stringResource(R.string.kpi_absent_students), "${absentStudents.toBn()} জন", "SMS", Icons.Rounded.Cancel, StatusAbsentRed, if (totalStudents > 0) absentStudents.toFloat() / totalStudents else 0f) { onSelectTab(MainTab.ATTENDANCE) },
-        StatData(stringResource(R.string.kpi_today_admission), "${recentAdmissions.toBn()} জন", "নতুন", Icons.Rounded.PersonAdd, SlateIndigo, 0.45f) { onOpenSubScreen(SubScreen.ADMISSION_WIZARD) },
-        StatData(stringResource(R.string.kpi_total_teachers), "${totalTeachers.toBn()} জন", "নিয়মিত", Icons.Rounded.School, SlateIndigo, 1f) { onOpenSubScreen(SubScreen.TEACHER_MANAGEMENT) },
-        StatData(stringResource(R.string.kpi_present_teachers), "${presentTeachers.toBn()} জন", "সময়মতো", Icons.Rounded.HowToReg, StatusPresentGreen, if (totalTeachers > 0) presentTeachers.toFloat() / totalTeachers else 1f) { onSelectTab(MainTab.ATTENDANCE) }
+        StatData(stringResource(R.string.kpi_today_admission), "${recentAdmissions.toBn()} জন", "আজ", Icons.Rounded.PersonAdd, SlateIndigo, if (totalStudents > 0) recentAdmissions.toFloat() / totalStudents else 0f) { onOpenSubScreen(SubScreen.ADMISSION_WIZARD) },
+        StatData(stringResource(R.string.kpi_total_teachers), "${totalTeachers.toBn()} জন", "নিয়মিত", Icons.Rounded.School, SlateIndigo, if (totalTeachers > 0) 1f else 0f) { onOpenSubScreen(SubScreen.TEACHER_MANAGEMENT) },
+        StatData(stringResource(R.string.kpi_present_teachers), "${presentTeachers.toBn()} জন", "উপস্থিত", Icons.Rounded.HowToReg, StatusPresentGreen, if (totalTeachers > 0) presentTeachers.toFloat() / totalTeachers else 0f) { onSelectTab(MainTab.ATTENDANCE) }
     )
     val orderedStats = if (isFinanceFocused) stats.sortedByDescending { it.title.contains("বেতন") || it.title.contains("আদায়") } else stats
 
@@ -244,54 +211,63 @@ private fun ExecutiveDashboardContent(
                 Text("সময় ও যোগাযোগ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            state.liveAttendanceLogs.take(6).forEachIndexed { idx, log ->
-                val student = state.students.find { it.id == log.studentId || it.nameBn == log.studentName }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (student != null) onOpenStudentProfile(student.id)
-                        }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val dotColor = when (log.status) {
-                        AttendanceStatus.PRESENT -> StatusPresentGreen
-                        AttendanceStatus.LATE -> StatusLateAmber
-                        AttendanceStatus.ABSENT -> StatusAbsentRed
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = dotColor.copy(alpha = 0.14f),
-                        modifier = Modifier.size(36.dp)
+            if (state.liveAttendanceLogs.isEmpty()) {
+                Text(
+                    text = "আজকের হাজিরা এখনো সংরক্ষণ করা হয়নি",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                state.liveAttendanceLogs.take(6).forEachIndexed { idx, log ->
+                    val student = state.students.find { it.id == log.studentId || it.nameBn == log.studentName }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (student != null) onOpenStudentProfile(student.id)
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = log.roll.toBn(),
-                                fontFamily = SpaceGroteskFontFamily,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = dotColor
-                            )
+                        val dotColor = when (log.status) {
+                            AttendanceStatus.PRESENT -> StatusPresentGreen
+                            AttendanceStatus.LATE -> StatusLateAmber
+                            AttendanceStatus.ABSENT -> StatusAbsentRed
                         }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(log.studentName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${log.className} • ${log.section} শাখা • ${log.timeIn}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (log.status == AttendanceStatus.ABSENT && student != null) {
-                        IconButton(
-                            onClick = { SchoolIntentActions.dialNumber(context, student.guardianMobile) },
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = dotColor.copy(alpha = 0.14f),
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Rounded.Call, contentDescription = "অভিভাবককে কল", tint = StatusAbsentRed, modifier = Modifier.size(18.dp))
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = log.roll.toBn(),
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = dotColor
+                                )
+                            }
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(log.studentName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${log.className} • ${log.section} শাখা • ${log.timeIn}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (log.status == AttendanceStatus.ABSENT && student != null && student.guardianMobile.isNotBlank()) {
+                            IconButton(
+                                onClick = { SchoolIntentActions.dialNumber(context, student.guardianMobile) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Call, contentDescription = "অভিভাবককে কল", tint = StatusAbsentRed, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        AttendanceStatusPill(status = log.status)
                     }
-                    AttendanceStatusPill(status = log.status)
-                }
-                if (idx < state.liveAttendanceLogs.take(6).lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    if (idx < state.liveAttendanceLogs.take(6).lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    }
                 }
             }
         }
@@ -354,9 +330,9 @@ private fun ExecutiveDashboardContent(
                         Text("আজকের হাজিরা বণ্টন", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text("উপস্থিত, দেরিতে এবং অনুপস্থিত শিক্ষার্থী", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(4.dp))
-                        val p = state.studentAttendanceMap.values.count { it == AttendanceStatus.PRESENT }.toFloat()
-                        val l = state.studentAttendanceMap.values.count { it == AttendanceStatus.LATE }.toFloat()
-                        val a = state.studentAttendanceMap.values.count { it == AttendanceStatus.ABSENT }.toFloat()
+                        val p = state.liveAttendanceLogs.count { it.status == AttendanceStatus.PRESENT }.toFloat()
+                        val l = state.liveAttendanceLogs.count { it.status == AttendanceStatus.LATE }.toFloat()
+                        val a = state.liveAttendanceLogs.count { it.status == AttendanceStatus.ABSENT }.toFloat()
                         BarChartCanvas(
                             labels = listOf("উপস্থিত", "দেরিতে", "অনুপস্থিত"),
                             values = listOf(p, l, a),
@@ -366,11 +342,13 @@ private fun ExecutiveDashboardContent(
                     }
                     3 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("শ্রেণিভিত্তিক উপস্থিতি হার ও ফলাফল প্রবণতা (%)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("প্রতিটি শ্রেণির গড় উপস্থিতি ও পরীক্ষার ফলাফলের গড়", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("প্রতিটি শ্রেণির সংরক্ষিত গড় উপস্থিতি ও পরীক্ষার ফলাফলের গড়", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         val classes = listOf("প্লে গ্রুপ", "দ্বিতীয় শ্রেণি", "তৃতীয় শ্রেণি", "চতুর্থ শ্রেণি", "পঞ্চম শ্রেণি")
                         val avgAttByClass = classes.map { cls ->
-                            val list = state.students.filter { it.className == cls }
-                            if (list.isEmpty()) 0f else list.map { it.attendancePercent }.average().toFloat()
+                            val classStudentIds = state.students.filter { it.className == cls }.map { it.id }.toSet()
+                            val records = state.allAttendanceRecords.filter { it.studentId in classStudentIds }
+                            if (records.isEmpty()) 0f
+                            else (records.count { it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name } * 100f) / records.size
                         }
                         BarChartCanvas(
                             labels = listOf("প্লে", "২য়", "৩য়", "৪র্থ", "৫ম"),
@@ -402,35 +380,53 @@ private fun TeacherDashboardContent(
     onSyncNow: () -> Unit
 ) {
     val pendingSync = state.syncQueue.count { it.statusBn != "সিঙ্ক সম্পন্ন" }
-    val teacherSlots = state.routineSlots.filter { it.teacherName == state.currentRole.staffNameBn }
+    val matchedTeacher = remember(state.teachers, state.activeUserEmail, state.activeUserName) {
+        state.teachers.find {
+            (state.activeUserEmail.isNotBlank() && it.email.equals(state.activeUserEmail, ignoreCase = true)) ||
+                (state.activeUserName.isNotBlank() && it.nameBn.equals(state.activeUserName, ignoreCase = true))
+        }
+    }
+    val teacherSlots = remember(state.routineSlots, state.activeUserName, matchedTeacher) {
+        state.routineSlots.filter { slot ->
+            (state.activeUserName.isNotBlank() && slot.teacherName.equals(state.activeUserName, ignoreCase = true)) ||
+                (matchedTeacher != null && slot.teacherName.equals(matchedTeacher.nameBn, ignoreCase = true))
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(Color(0xFF172554), Color(0xFF1E3A8A), Color(0xFF1D4ED8))))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.tertiary,
+                            MaterialTheme.colorScheme.primary
+                        )
+                    )
+                )
                 .padding(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 AvatarImage(
-                    photoPath = null,
+                    photoPath = matchedTeacher?.photoPath,
                     fallbackResId = R.drawable.img_teacher_avatar,
-                    contentDescription = state.currentRole.staffNameBn,
+                    contentDescription = state.activeUserName.ifBlank { state.currentRole.staffNameBn },
                     size = 64.dp,
                     shape = RoundedCornerShape(18.dp)
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(state.activeUserName.ifBlank { state.currentRole.staffNameBn }, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text("${state.currentRole.designationBn} • ${state.schoolProfile.nameBn}", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
-                    Surface(color = Color.White.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                    Text(state.activeUserName.ifBlank { state.currentRole.staffNameBn }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                    Text("${state.currentRole.designationBn} • ${state.schoolProfile.nameBn}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f))
+                    Surface(color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
                         Text(
-                            "📅 ${SchoolDateUtil.todayBnFull()} • টিচার মোড",
+                            "📅 ${SchoolDateUtil.todayBnFull()} • শিক্ষক প্যানেল",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -444,11 +440,38 @@ private fun TeacherDashboardContent(
     }
 
     SectionHeader(title = "আমার নির্ধারিত শ্রেণি ও বিষয়")
-    val class5Count = state.students.count { it.className == "পঞ্চম শ্রেণি" }
-    val class4Count = state.students.count { it.className == "চতুর্থ শ্রেণি" }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PrecisionStatCell("পঞ্চম শ্রেণি (ক)", "${class5Count.toBn()} জন", "গণিত", Icons.Rounded.Class, SlateIndigo, Modifier.weight(1f), 0.9f) { onSelectTab(MainTab.ATTENDANCE) }
-        PrecisionStatCell("চতুর্থ শ্রেণি (খ)", "${class4Count.toBn()} জন", "বিজ্ঞান", Icons.Rounded.Science, EmeraldPrimary, Modifier.weight(1f), 0.85f) { onSelectTab(MainTab.MARKS) }
+    val assignedList = matchedTeacher?.assignedClasses.orEmpty()
+    if (assignedList.isEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Text(
+                text = "কোনো নির্ধারিত শ্রেণি এখনো যুক্ত করা হয়নি",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(14.dp)
+            )
+        }
+    } else {
+        assignedList.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { assignedLabel ->
+                    val count = state.students.count { assignedLabel.contains(it.className) || it.className == assignedLabel }
+                    PrecisionStatCell(
+                        title = assignedLabel,
+                        value = "${count.toBn()} জন",
+                        badge = matchedTeacher?.subjectBn?.ifBlank { "শ্রেণি" } ?: "শ্রেণি",
+                        icon = Icons.Rounded.Class,
+                        accentColor = SlateIndigo,
+                        modifier = Modifier.weight(1f),
+                        progressFraction = if (state.students.isNotEmpty()) count.toFloat() / state.students.size else 0f
+                    ) { onSelectTab(MainTab.ATTENDANCE) }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 
     SectionHeader(title = "শিক্ষকের দ্রুত কাজ")
@@ -465,15 +488,237 @@ private fun TeacherDashboardContent(
         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            teacherSlots.forEach { slot ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("${slot.dayBn} • ${slot.period.toBn()}ম পিরিয়ড • ${slot.subject}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("${slot.className} (${slot.section}) • ${slot.timeRange}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (teacherSlots.isEmpty()) {
+                Text(
+                    text = "আপনার জন্য এখনো কোনো ক্লাস রুটিন যুক্ত করা হয়নি",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                teacherSlots.forEach { slot ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("${slot.dayBn} • ${slot.period.toBn()}ম পিরিয়ড • ${slot.subject}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("${slot.className} (${slot.section}) • ${slot.timeRange}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(color = SlateIndigoContainer, shape = RoundedCornerShape(8.dp)) {
+                            Text("নির্ধারিত", style = MaterialTheme.typography.labelSmall, color = OnSlateIndigoContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
                     }
-                    Surface(color = SlateIndigoContainer, shape = RoundedCornerShape(8.dp)) {
-                        Text("নির্ধারিত", style = MaterialTheme.typography.labelSmall, color = OnSlateIndigoContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudentDashboardContent(
+    state: SchoolUiState,
+    onOpenSubScreen: (SubScreen) -> Unit,
+    onSyncNow: () -> Unit
+) {
+    val pendingSync = state.syncQueue.count { it.statusBn != "সিঙ্ক সম্পন্ন" }
+    val matchedStudent = remember(state.students, state.activeUserId, state.activeUserName) {
+        state.students.find {
+            (state.activeUserId.isNotBlank() && it.id == state.activeUserId) ||
+                (state.activeUserName.isNotBlank() && it.nameBn.equals(state.activeUserName, ignoreCase = true))
+        } ?: state.students.firstOrNull()
+    }
+
+    val studentAttendanceRecords = remember(state.allAttendanceRecords, matchedStudent) {
+        if (matchedStudent == null) emptyList()
+        else state.allAttendanceRecords.filter { it.studentId == matchedStudent.id }
+    }
+    val attendancePct = if (studentAttendanceRecords.isNotEmpty()) {
+        (studentAttendanceRecords.count { it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name } * 100) / studentAttendanceRecords.size
+    } else {
+        matchedStudent?.attendancePercent ?: 0
+    }
+
+    val publishedMarks = remember(state.marksRows, state.exams, matchedStudent) {
+        val publishedNames = state.exams.filter { it.isPublished && it.linkActive }.map { it.examName }.toSet()
+        state.marksRows.filter { row ->
+            !row.isDraft &&
+                (matchedStudent == null || row.studentId == matchedStudent.id) &&
+                (publishedNames.isEmpty() || row.examName in publishedNames)
+        }
+    }
+    val avgGpa = if (publishedMarks.isEmpty()) null else {
+        val avg = publishedMarks.map { it.gpaValue }.average()
+        String.format(java.util.Locale.US, "%.2f", avg)
+    }
+
+    val classRoutine = remember(state.routineSlots, matchedStudent) {
+        if (matchedStudent == null) state.routineSlots
+        else state.routineSlots.filter {
+            it.className == matchedStudent.className &&
+                (it.section.isBlank() || it.section == matchedStudent.section)
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.secondary
+                        )
+                    )
+                )
+                .padding(20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                AvatarImage(
+                    photoPath = matchedStudent?.photoPath,
+                    fallbackResId = R.drawable.img_student_avatar,
+                    contentDescription = matchedStudent?.nameBn ?: state.activeUserName,
+                    size = 64.dp,
+                    shape = RoundedCornerShape(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = matchedStudent?.nameBn ?: state.activeUserName.ifBlank { "শিক্ষার্থী পোর্টাল" },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (matchedStudent != null) {
+                            "${matchedStudent.className} (${matchedStudent.section}) • রোল ${matchedStudent.roll.toBn()} • আইডি ${matchedStudent.id}"
+                        } else {
+                            "${state.schoolProfile.nameBn} • শিক্ষাবর্ষ ${state.schoolProfile.academicYear}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
+                    )
+                    Surface(color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                        Text(
+                            text = "📅 ${SchoolDateUtil.todayBnFull()} • শিক্ষার্থী প্যানেল",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
+                }
+            }
+        }
+    }
+
+    if (state.isOffline) {
+        OfflineSyncBanner(pendingCount = pendingSync, onSyncNow = onSyncNow, onViewQueue = { onOpenSubScreen(SubScreen.SYNC_QUEUE) })
+    }
+
+    SectionHeader(title = "আমার একাডেমিক সারসংক্ষেপ")
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PrecisionStatCell(
+            title = "উপস্থিতির হার",
+            value = "${attendancePct.toBn()}%",
+            badge = "হাজিরা",
+            icon = Icons.Rounded.FactCheck,
+            accentColor = MaterialTheme.colorScheme.primary,
+            progressFraction = (attendancePct / 100f).coerceIn(0f, 1f),
+            modifier = Modifier.weight(1f)
+        ) {}
+        PrecisionStatCell(
+            title = "প্রকাশিত ফলাফল",
+            value = avgGpa?.let { "GPA ${SchoolDateUtil.toBnDigits(it)}" } ?: "অপ্রকাশিত",
+            badge = "${publishedMarks.size.toBn()} বিষয়",
+            icon = Icons.Rounded.EmojiEvents,
+            accentColor = MaterialTheme.colorScheme.tertiary,
+            progressFraction = if (publishedMarks.isNotEmpty()) 1f else 0f,
+            modifier = Modifier.weight(1f)
+        ) { onOpenSubScreen(SubScreen.RESULT_PUBLICATION) }
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val totalDue = matchedStudent?.totalDue ?: 0
+        PrecisionStatCell(
+            title = "বকেয়া ও ফি",
+            value = if (totalDue <= 0) "পরিশোধিত" else "৳ ${totalDue.toBn()}",
+            badge = if (totalDue <= 0) "ক্লিয়ার" else "বকেয়া",
+            icon = Icons.Rounded.Payments,
+            accentColor = if (totalDue <= 0) StatusPresentGreen else MaterialTheme.colorScheme.secondary,
+            progressFraction = if (totalDue <= 0) 1f else 0.4f,
+            modifier = Modifier.weight(1f)
+        ) { onOpenSubScreen(SubScreen.STUDENT_PROFILE) }
+        PrecisionStatCell(
+            title = "বিদ্যালয়ের নোটিশ",
+            value = "${state.notices.size.toBn()}টি",
+            badge = "সর্বশেষ",
+            icon = Icons.Rounded.Campaign,
+            accentColor = MaterialTheme.colorScheme.secondary,
+            progressFraction = if (state.notices.isNotEmpty()) 1f else 0f,
+            modifier = Modifier.weight(1f)
+        ) { onOpenSubScreen(SubScreen.NOTICE_SMS) }
+    }
+
+    SectionHeader(title = "শিক্ষার্থীর দ্রুত সেবা")
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QuickDockTile("ফলাফল দেখুন", Icons.Rounded.EmojiEvents, MaterialTheme.colorScheme.primary, { onOpenSubScreen(SubScreen.RESULT_PUBLICATION) }, Modifier.weight(1f))
+        QuickDockTile("ক্লাস রুটিন", Icons.Rounded.CalendarMonth, MaterialTheme.colorScheme.tertiary, { onOpenSubScreen(SubScreen.CLASS_ROUTINE) }, Modifier.weight(1f))
+        QuickDockTile("নোটিশ বোর্ড", Icons.Rounded.Campaign, MaterialTheme.colorScheme.secondary, { onOpenSubScreen(SubScreen.NOTICE_SMS) }, Modifier.weight(1f))
+    }
+
+    SectionHeader("আমার ক্লাস রুটিন", "পূর্ণ রুটিন →", { onOpenSubScreen(SubScreen.CLASS_ROUTINE) })
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (classRoutine.isEmpty()) {
+                Text(
+                    text = "আপনার শ্রেণির রুটিন এখনো যুক্ত করা হয়নি",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                classRoutine.take(6).forEach { slot ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${slot.dayBn} • ${slot.period.toBn()}ম পিরিয়ড • ${slot.subject}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("${slot.teacherName} • ${slot.timeRange}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                slot.roomNo.ifBlank { slot.section },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SectionHeader("সাম্প্রতিক নোটিশ", "সব দেখুন →", { onOpenSubScreen(SubScreen.NOTICE_SMS) })
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.notices.isEmpty()) {
+                Text(
+                    text = "কোনো নতুন নোটিশ নেই",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                state.notices.take(3).forEach { notice ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(notice.titleBn, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(notice.bodyBn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 }
             }
         }

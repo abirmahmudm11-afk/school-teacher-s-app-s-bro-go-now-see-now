@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user role profile in Firestore distinguishing ADMIN, TEACHER, and STUDENT",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "TEACHER", "STUDENT"] },
+        "roleCode": { "type": "string" },
+        "studentId": { "type": "string" },
+        "assignedClasses": { "type": "array", "items": { "type": "string" } },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "schoolId", "email", "displayName", "role", "roleCode", "isActive", "updatedAt"]
+    },
+    "AuthorizedStaff": {
+      "title": "AuthorizedStaff",
+      "description": "Allowlisted school staff, teachers, and students keyed by lowercase email",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "email": { "type": "string" },
+        "fullNameBn": { "type": "string" },
+        "designationBn": { "type": "string" },
+        "mobile": { "type": "string" },
+        "roleCode": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "assignedClasses": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "email", "fullNameBn", "roleCode", "isActive", "updatedAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Primary school metadata shared across Admin and Parent apps",
+      "type": "object",
+      "properties": {
+        "nameBn": { "type": "string" },
+        "institutionType": { "type": "string" },
+        "eiin": { "type": "string" },
+        "addressBn": { "type": "string" },
+        "phone": { "type": "string" },
+        "principalName": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "resultPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameBn", "eiin", "addressBn", "phone", "principalName", "academicYear", "resultPublished", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student record with guardian contact and fee balances",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "registrationNo": { "type": "string" },
+        "abedonNumber": { "type": "string" },
+        "abedonPin": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "roll": { "type": "integer" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "shift": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "dob": { "type": "string" },
+        "gender": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "address": { "type": "string" },
+        "birthRegNo": { "type": "string" },
+        "birthRegPin": { "type": "string" },
+        "fatherName": { "type": "string" },
+        "motherName": { "type": "string" },
+        "guardianName": { "type": "string" },
+        "guardianMobile": { "type": "string" },
+        "guardianOccupation": { "type": "string" },
+        "guardianRelation": { "type": "string" },
+        "guardianUid": { "type": "string" },
+        "attendancePercent": { "type": "integer" },
+        "monthlyFee": { "type": "integer" },
+        "paidThisMonth": { "type": "integer" },
+        "totalDue": { "type": "integer" },
+        "advanceBalance": { "type": "integer" },
+        "waiverAmount": { "type": "integer" },
+        "status": { "type": "string" },
+        "admissionDateBn": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "registrationNo", "nameBn", "roll", "className", "section", "shift", "academicYear", "guardianName", "guardianMobile", "monthlyFee", "paidThisMonth", "totalDue", "status", "updatedAt"]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "Teacher profile, Gmail access, salary, and attendance status",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "subjectBn": { "type": "string" },
+        "mobile": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "assignedClasses": { "type": "array", "items": { "type": "string" } },
+        "attendancePercent": { "type": "integer" },
+        "salaryAmount": { "type": "integer" },
+        "salaryStatus": { "type": "string" },
+        "joiningDate": { "type": "string" },
+        "accountActive": { "type": "boolean" },
+        "timeInToday": { "type": "string" },
+        "timeOutToday": { "type": "string" },
+        "todayStatus": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "nameBn", "subjectBn", "mobile", "email", "salaryAmount", "accountActive", "todayStatus", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance status per student and date",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "guardianUid": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "status": { "type": "string" },
+        "timeIn": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "studentId", "dateKey", "status", "timeIn", "updatedAt"]
+    },
+    "FeeReceipt": {
+      "title": "FeeReceipt",
+      "description": "Official manual payment receipt",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "guardianUid": { "type": "string" },
+        "studentName": { "type": "string" },
+        "roll": { "type": "integer" },
+        "className": { "type": "string" },
+        "monthsBn": { "type": "string" },
+        "feeType": { "type": "string" },
+        "totalFee": { "type": "integer" },
+        "paidAmount": { "type": "integer" },
+        "remainingDue": { "type": "integer" },
+        "waiverAmount": { "type": "integer" },
+        "transactionId": { "type": "string" },
+        "method": { "type": "string" },
+        "dateBn": { "type": "string" },
+        "receiverName": { "type": "string" },
+        "remarks": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "studentId", "studentName", "roll", "className", "feeType", "totalFee", "paidAmount", "remainingDue", "method", "dateBn", "receiverName", "updatedAt"]
+    },
+    "MarkEntry": {
+      "title": "MarkEntry",
+      "description": "Subject exam marks per student",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "roll": { "type": "integer" },
+        "examName": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "fullMarks": { "type": "integer" },
+        "obtainedMarks": { "type": "integer" },
+        "isDraft": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "studentId", "nameBn", "roll", "examName", "subjectName", "fullMarks", "obtainedMarks", "isDraft", "published", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Configured exam with publish state and shareable result link",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "examName": { "type": "string" },
+        "examType": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "className": { "type": "string" },
+        "examDateBn": { "type": "string" },
+        "status": { "type": "string" },
+        "resultLink": { "type": "string" },
+        "linkActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "examName", "examType", "academicYear", "className", "examDateBn", "status", "linkActive", "updatedAt"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "School notice board announcement",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "bodyBn": { "type": "string" },
+        "audienceBn": { "type": "string" },
+        "dateBn": { "type": "string" },
+        "hasAttachment": { "type": "boolean" },
+        "isPinned": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "titleBn", "bodyBn", "audienceBn", "dateBn", "hasAttachment", "updatedAt"]
+    },
+    "RoutineSlot": {
+      "title": "RoutineSlot",
+      "description": "Weekly class routine period",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "dayBn": { "type": "string" },
+        "period": { "type": "integer" },
+        "timeRange": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "subject": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "roomNo": { "type": "string" },
+        "hasConflict": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "dayBn", "period", "timeRange", "className", "section", "subject", "teacherName", "hasConflict", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Exam question item",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "type": { "type": "string" },
+        "promptBn": { "type": "string" },
+        "answerBn": { "type": "string" },
+        "marks": { "type": "integer" },
+        "boardRef": { "type": "string" },
+        "subjectBn": { "type": "string" },
+        "className": { "type": "string" },
+        "boardName": { "type": "string" },
+        "yearBn": { "type": "string" },
+        "optionA": { "type": "string" },
+        "optionB": { "type": "string" },
+        "optionC": { "type": "string" },
+        "optionD": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "type", "promptBn", "answerBn", "marks", "sortOrder", "updatedAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Issued student certificate record",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "typeBn": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "className": { "type": "string" },
+        "dateBn": { "type": "string" },
+        "purposeBn": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "typeBn", "studentId", "studentName", "className", "dateBn", "updatedAt"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "School-level configuration flags and class monthly fees",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "settingValue": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "settingValue", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User role profiles distinguishing ADMIN, TEACHER, and STUDENT" },
+    "authorized_staff/{emailKey}": { "schema": { "$ref": "#/entities/AuthorizedStaff" }, "description": "Allowlist keyed by lowercase email" },
+    "schools/{schoolId}": { "schema": { "$ref": "#/entities/School" }, "description": "School profile and result publication flag" },
+    "students/{studentId}": { "schema": { "$ref": "#/entities/Student" }, "description": "Enrolled and applicant students" },
+    "teachers/{teacherId}": { "schema": { "$ref": "#/entities/Teacher" }, "description": "School teachers" },
+    "attendance/{recordKey}": { "schema": { "$ref": "#/entities/AttendanceRecord" }, "description": "Daily attendance records" },
+    "fee_receipts/{receiptNo}": { "schema": { "$ref": "#/entities/FeeReceipt" }, "description": "Fee payment receipts" },
+    "marks/{entryKey}": { "schema": { "$ref": "#/entities/MarkEntry" }, "description": "Subject-wise exam marks" },
+    "exams/{examId}": { "schema": { "$ref": "#/entities/Exam" }, "description": "Configured exams and result links" },
+    "notices/{noticeId}": { "schema": { "$ref": "#/entities/Notice" }, "description": "School notices" },
+    "routine_slots/{slotId}": { "schema": { "$ref": "#/entities/RoutineSlot" }, "description": "Weekly routine slots" },
+    "questions/{questionId}": { "schema": { "$ref": "#/entities/Question" }, "description": "Exam question bank" },
+    "certificates/{certNo}": { "schema": { "$ref": "#/entities/Certificate" }, "description": "Issued certificates" },
+    "settings/{settingKey}": { "schema": { "$ref": "#/entities/AppSetting" }, "description": "School settings" }
+  }
+}

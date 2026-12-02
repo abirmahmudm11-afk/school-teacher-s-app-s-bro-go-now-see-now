@@ -1,13 +1,15 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -35,11 +37,13 @@ import com.example.viewmodel.SchoolUiViewModel
 @Composable
 fun SchoolMainShell(
     viewModel: SchoolUiViewModel,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDark = state.themeMode.resolveDark(systemDark)
     val snackbarHostState = remember { SnackbarHostState() }
-    var showRoleSwitcher by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -49,49 +53,27 @@ fun SchoolMainShell(
         }
     }
 
-    if (!state.isLoggedIn) {
-        Box(modifier = modifier.fillMaxSize()) {
-            AuthRoleScreen(
-                state = state,
-                isDarkTheme = state.isDarkTheme,
-                onToggleTheme = { viewModel.toggleDarkTheme() },
-                onVerifyCredentials = { id, pass, onErr -> viewModel.loginWithCredentials(id, pass, onErr) },
-                onSignUp = { name, email, mob, pass, role, onErr ->
-                    viewModel.signUpWithEmail(name, email, mob, pass, role, onErr)
-                },
-                onResetPassword = { id, newPass, onDone -> viewModel.resetPassword(id, newPass, onDone) },
-                onLoginWithRole = { role -> viewModel.loginAs(role) },
-                onPreviewDoc = { viewModel.openDocumentPreview(it) },
-                onExportPdf = { viewModel.exportDocumentPdf(it) },
-                onPrintDoc = { viewModel.printDocumentReal(it) },
-                modifier = Modifier.fillMaxSize()
-            )
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-            )
-        }
-        if (state.activeDocumentPreview != null) {
-            RealDocumentPreviewDialog(
-                doc = state.activeDocumentPreview!!,
-                school = state.schoolProfile,
-                onDismiss = { viewModel.closeDocumentPreview() },
-                onExportPdf = { viewModel.exportDocumentPdf(state.activeDocumentPreview!!) },
-                onPrint = { viewModel.printDocumentReal(state.activeDocumentPreview!!) }
-            )
-        }
-        return
-    }
-
     val allowedTabs = remember(state.currentRole) { RoleManager.allowedTabsFor(state.currentRole) }
     val navItems = remember(state.currentRole, allowedTabs) {
         allowedTabs.map { tab ->
             when (tab) {
                 MainTab.DASHBOARD -> NavItem(
                     tab = tab,
-                    labelRes = if (state.currentRole.isTeacherOnly) R.string.nav_teacher_home else R.string.nav_dashboard,
-                    icon = if (state.currentRole.isTeacherOnly) Icons.Outlined.Home else Icons.Outlined.Dashboard,
-                    selectedIcon = if (state.currentRole.isTeacherOnly) Icons.Rounded.Home else Icons.Rounded.Dashboard
+                    labelRes = when {
+                        state.currentRole.isTeacherOnly -> R.string.nav_teacher_home
+                        state.currentRole.isStudentOnly -> R.string.nav_student_home
+                        else -> R.string.nav_dashboard
+                    },
+                    icon = when {
+                        state.currentRole.isTeacherOnly -> Icons.Outlined.Home
+                        state.currentRole.isStudentOnly -> Icons.Outlined.School
+                        else -> Icons.Outlined.Dashboard
+                    },
+                    selectedIcon = when {
+                        state.currentRole.isTeacherOnly -> Icons.Rounded.Home
+                        state.currentRole.isStudentOnly -> Icons.Rounded.School
+                        else -> Icons.Rounded.Dashboard
+                    }
                 )
                 MainTab.STUDENTS -> NavItem(tab, R.string.nav_students, Icons.Outlined.Groups, Icons.Rounded.Groups)
                 MainTab.ATTENDANCE -> NavItem(tab, R.string.nav_attendance, Icons.Outlined.FactCheck, Icons.Rounded.FactCheck)
@@ -133,11 +115,11 @@ fun SchoolMainShell(
                         },
                         actions = {
                             IconButton(
-                                onClick = { viewModel.toggleDarkTheme() },
+                                onClick = { viewModel.toggleDarkTheme(systemDark) },
                                 modifier = Modifier.testTag("topbar_theme_toggle")
                             ) {
                                 Icon(
-                                    imageVector = if (state.isDarkTheme) Icons.Rounded.LightMode else Icons.Outlined.DarkMode,
+                                    imageVector = if (effectiveDark) Icons.Rounded.LightMode else Icons.Outlined.DarkMode,
                                     contentDescription = "থিম পরিবর্তন",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -160,17 +142,31 @@ fun SchoolMainShell(
                                     Icon(Icons.Outlined.Notifications, contentDescription = "নোটিশ")
                                 }
                             }
-                            FilledTonalButton(
-                                onClick = { showRoleSwitcher = true },
+                            Surface(
                                 shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier = Modifier
                                     .padding(end = 8.dp)
-                                    .testTag("topbar_role_switch_button")
+                                    .testTag("topbar_role_badge")
                             ) {
-                                Icon(Icons.Rounded.SwitchAccount, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(state.currentRole.badgeCode, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.VerifiedUser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        state.currentRole.badgeCode,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
                         }
                     )
@@ -216,7 +212,7 @@ fun SchoolMainShell(
                         ActiveScreenRouter(
                             state = state,
                             viewModel = viewModel,
-                            onShowRoleSwitcher = { showRoleSwitcher = true }
+                            onLogout = onLogout
                         )
                     }
                 }
@@ -232,42 +228,6 @@ fun SchoolMainShell(
             onExportPdf = { viewModel.exportDocumentPdf(state.activeDocumentPreview!!) },
             onPrint = { viewModel.printDocumentReal(state.activeDocumentPreview!!) }
         )
-    }
-
-    if (showRoleSwitcher) {
-        ModalBottomSheet(onDismissRequest = { showRoleSwitcher = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(stringResource(R.string.role_switch_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("RoleManager RBAC অনুযায়ী ড্যাশবোর্ড ও মেনু স্বয়ংক্রিয়ভাবে পরিবর্তিত হয়", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                UserRole.entries.forEach { role ->
-                    val active = state.currentRole == role
-                    Surface(
-                        onClick = { viewModel.switchRole(role); showRoleSwitcher = false },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("${role.titleBn} (${RoleManager.roleConstantFor(role)})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("${role.staffNameBn} • ${role.subtitleBn}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (active) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -348,47 +308,81 @@ private fun FloatingPillNavBar(
 private fun ActiveScreenRouter(
     state: SchoolUiState,
     viewModel: SchoolUiViewModel,
-    onShowRoleSwitcher: () -> Unit
+    onLogout: () -> Unit
 ) {
     when (state.activeSubScreen) {
         SubScreen.ADMISSION_WIZARD -> AdmissionWizardScreen(
             state = state,
             onBack = { viewModel.closeSubScreen() },
-            onSubmitAdmission = { cls, sec, sh, name, roll, dob, gen, bg, addr, brn, brPin, fn, mn, gn, gm, occ, rel, photo, isOnline ->
-                viewModel.submitAdmission(cls, sec, sh, name, roll, dob, gen, bg, addr, brn, brPin, fn, mn, gn, gm, occ, rel, photo, isOnline)
+            onSubmitAdmission = { cls, sec, sh, name, roll, dob, gen, bg, addr, brn, brPin, fn, mn, gn, gm, occ, rel, photo, bcert, isOnline ->
+                viewModel.submitAdmission(cls, sec, sh, name, roll, dob, gen, bg, addr, brn, brPin, fn, mn, gn, gm, occ, rel, photo, bcert, isOnline)
             },
             onApproveOnlineApplication = { id -> viewModel.approveOnlineApplication(id) },
+            onRejectOnlineApplication = { id -> viewModel.rejectOnlineApplication(id) },
             onOpenStudentProfile = { id -> viewModel.selectStudent(id) },
             onPreviewDoc = { viewModel.openDocumentPreview(it) },
             onExportPdf = { viewModel.exportDocumentPdf(it) },
-            onPrintDoc = { viewModel.printDocumentReal(it) }
+            onPrintDoc = { viewModel.printDocumentReal(it) },
+            onShowMessage = { viewModel.showMessage(it) }
         )
 
         SubScreen.STUDENT_PROFILE -> {
-            val student = state.students.find { it.id == state.selectedStudentId } ?: state.students.first()
-            StudentProfileScreen(
-                student = student,
-                school = state.schoolProfile,
-                receipts = state.receipts.filter { it.studentId == student.id },
-                marksRows = state.marksRows.filter { it.studentId == student.id },
-                onBack = { viewModel.closeSubScreen() },
-                onOpenFees = { viewModel.closeSubScreen(); viewModel.selectTab(MainTab.FEES) },
-                onOpenSms = { viewModel.openSubScreen(SubScreen.NOTICE_SMS) },
-                onUpdatePhoto = { uri -> viewModel.updateStudentPhoto(student.id, uri) },
-                onUpdateStudent = { updated -> viewModel.updateStudentDetails(updated) },
-                onDeleteStudent = { id -> viewModel.deleteStudent(id) },
-                onEditId = { oldId, newId -> viewModel.renameStudentId(oldId, newId) },
-                onPreviewDoc = { viewModel.openDocumentPreview(it) },
-                onExportPdf = { viewModel.exportDocumentPdf(it) },
-                onPrintDoc = { viewModel.printDocumentReal(it) },
-                onShowMessage = { viewModel.showMessage(it) }
-            )
+            val student = state.students.find { it.id == state.selectedStudentId } ?: state.students.firstOrNull()
+            if (student == null) {
+                BackHandler { viewModel.closeSubScreen() }
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { viewModel.closeSubScreen() }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "পেছনে")
+                        }
+                        Text(stringResource(R.string.student_profile_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    com.example.ui.components.EmptyStateCard(
+                        icon = Icons.Outlined.PersonSearch,
+                        title = "কোনো শিক্ষার্থী পাওয়া যায়নি",
+                        subtitle = "নতুন শিক্ষার্থী ভর্তি করলে প্রোফাইল এখানে দেখা যাবে।",
+                        actionLabel = "ফিরে যান",
+                        onAction = { viewModel.closeSubScreen() }
+                    )
+                }
+            } else {
+                val stuAtt = state.allAttendanceRecords.filter { it.studentId == student.id }
+                val realAttPct = if (stuAtt.isEmpty()) null else (stuAtt.count { it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name } * 100) / stuAtt.size
+                StudentProfileScreen(
+                    student = student,
+                    school = state.schoolProfile,
+                    attendancePercent = realAttPct,
+                    receipts = state.receipts.filter { it.studentId == student.id },
+                    marksRows = state.marksRows.filter { it.studentId == student.id },
+                    certificates = state.certificates.filter { it.studentId == student.id },
+                    onBack = { viewModel.closeSubScreen() },
+                    onOpenFees = { viewModel.closeSubScreen(); viewModel.selectTab(MainTab.FEES) },
+                    onOpenSms = { viewModel.openSubScreen(SubScreen.NOTICE_SMS) },
+                    onUpdatePhoto = { uri -> viewModel.updateStudentPhoto(student.id, uri) },
+                    onUpdateStudent = { updated -> viewModel.updateStudentDetails(updated) },
+                    onDeleteStudent = { id -> viewModel.deleteStudent(id) },
+                    onEditId = { oldId, newId -> viewModel.renameStudentId(oldId, newId) },
+                    onPreviewDoc = { viewModel.openDocumentPreview(it) },
+                    onExportPdf = { viewModel.exportDocumentPdf(it) },
+                    onPrintDoc = { viewModel.printDocumentReal(it) },
+                    onShowMessage = { viewModel.showMessage(it) }
+                )
+            }
         }
 
         SubScreen.TEACHER_MANAGEMENT -> TeacherManagementScreen(
             state = state,
             onBack = { viewModel.closeSubScreen() },
-            onAddTeacher = { n, s, m, c, sal -> viewModel.addTeacher(n, s, m, c, sal) },
+            onAddTeacher = { n, s, m, e, addr, c, sal, jd, photo ->
+                viewModel.addTeacher(n, s, m, e, addr, c, sal, jd, photo)
+            },
+            onUpdateTeacher = { viewModel.updateTeacher(it) },
+            onUpdateTeacherPhoto = { id, uri -> viewModel.updateTeacherPhoto(id, uri) },
+            onPaySalary = { viewModel.payTeacherSalary(it) },
+            onDeleteTeacher = { viewModel.deleteTeacher(it) },
             onToggleTeacherActive = { viewModel.toggleTeacherActive(it) },
             onShowMessage = { viewModel.showMessage(it) }
         )
@@ -397,7 +391,10 @@ private fun ActiveScreenRouter(
             state = state,
             onBack = { viewModel.closeSubScreen() },
             onToggleClassEnabled = { viewModel.toggleClassEnabled(it) },
-            onAddRoutineSlot = { d, p, t, c, sec, sub, teach -> viewModel.addRoutineSlot(d, p, t, c, sec, sub, teach) },
+            onUpdateClassConfig = { cls, en, cap, sh, secs -> viewModel.updateClassConfig(cls, en, cap, sh, secs) },
+            onAddRoutineSlot = { d, p, t, c, sec, sub, teach, room -> viewModel.addRoutineSlot(d, p, t, c, sec, sub, teach, room) },
+            onUpdateRoutineSlot = { viewModel.updateRoutineSlot(it) },
+            onDeleteRoutineSlot = { viewModel.deleteRoutineSlot(it) },
             onPreviewDoc = { viewModel.openDocumentPreview(it) },
             onExportPdf = { viewModel.exportDocumentPdf(it) },
             onPrintDoc = { viewModel.printDocumentReal(it) }
@@ -414,8 +411,12 @@ private fun ActiveScreenRouter(
         SubScreen.RESULT_PUBLICATION -> ResultPublicationScreen(
             state = state,
             onBack = { viewModel.closeSubScreen() },
-            onTogglePublish = { viewModel.togglePublishResult() },
-            onSendResultSms = { tpl, rec, cnt -> viewModel.sendSmsTemplate(tpl, rec, cnt) },
+            onCreateExam = { n, t, y, c, d -> viewModel.createExam(n, t, y, c, d) },
+            onTogglePublish = { examId -> viewModel.togglePublishResult(examId) },
+            onToggleLinkActive = { examId -> viewModel.toggleExamLinkActive(examId) },
+            onEditAfterPublish = { viewModel.openSubScreen(SubScreen.MARKS_ENTRY) },
+            onSendResultSms = { tpl, rec, cnt, msg -> viewModel.sendSmsTemplate(tpl, rec, cnt, msg) },
+            onDownloadQrPng = { title, url -> viewModel.downloadQrPng(title, url) },
             onPreviewDoc = { viewModel.openDocumentPreview(it) },
             onExportPdf = { viewModel.exportDocumentPdf(it) },
             onPrintDoc = { viewModel.printDocumentReal(it) },
@@ -425,18 +426,24 @@ private fun ActiveScreenRouter(
         SubScreen.QUESTION_PAPER -> QuestionPaperScreen(
             state = state,
             onBack = { viewModel.closeSubScreen() },
-            onAddQuestion = { t, p, a, m, b -> viewModel.addQuestion(t, p, a, m, b) },
+            onAddQuestion = { t, p, a, m, b, sub, cls, brd, yr, oa, ob, oc, od ->
+                viewModel.addQuestion(t, p, a, m, b, sub, cls, brd, yr, oa, ob, oc, od)
+            },
+            onUpdateQuestion = { viewModel.updateQuestion(it) },
+            onDuplicateQuestion = { viewModel.duplicateQuestion(it) },
             onDeleteQuestion = { viewModel.deleteQuestion(it) },
             onMoveUp = { viewModel.moveQuestionUp(it) },
             onPreviewDoc = { viewModel.openDocumentPreview(it) },
             onExportPdf = { viewModel.exportDocumentPdf(it) },
-            onPrintDoc = { viewModel.printDocumentReal(it) }
+            onPrintDoc = { viewModel.printDocumentReal(it) },
+            onExportOmrPdf = { title, cnt -> viewModel.exportOmrPdf(title, cnt) },
+            onPrintOmrSheet = { title, cnt -> viewModel.printOmrSheet(title, cnt) }
         )
 
         SubScreen.CERTIFICATE_GENERATOR -> CertificateScreen(
             state = state,
             onBack = { viewModel.closeSubScreen() },
-            onIssueCertificate = { type, id -> viewModel.issueCertificate(type, id) },
+            onIssueCertificate = { type, id, purpose, date -> viewModel.issueCertificate(type, id, purpose, date) },
             onPreviewDoc = { viewModel.openDocumentPreview(it) },
             onExportPdf = { viewModel.exportDocumentPdf(it) },
             onPrintDoc = { viewModel.printDocumentReal(it) }
@@ -445,8 +452,11 @@ private fun ActiveScreenRouter(
         SubScreen.NOTICE_SMS -> NoticeSmsScreen(
             state = state,
             onBack = { viewModel.closeSubScreen() },
-            onSendNotice = { t, b, a -> viewModel.sendNotice(t, b, a) },
-            onSendSms = { tpl, rec, cnt -> viewModel.sendSmsTemplate(tpl, rec, cnt) }
+            onSendNotice = { t, b, a, p -> viewModel.sendNotice(t, b, a, p) },
+            onUpdateNotice = { viewModel.updateNotice(it) },
+            onToggleNoticePin = { viewModel.toggleNoticePin(it) },
+            onDeleteNotice = { viewModel.deleteNotice(it) },
+            onSendSms = { tpl, rec, cnt, msg -> viewModel.sendSmsTemplate(tpl, rec, cnt, msg) }
         )
 
         SubScreen.REPORTS_HUB -> ReportsHubScreen(
@@ -461,11 +471,14 @@ private fun ActiveScreenRouter(
             state = state,
             isSyncOnly = false,
             onBack = { viewModel.closeSubScreen() },
-            onUpdateSchool = { n, e, p, a, pr -> viewModel.updateSchoolProfile(n, e, p, a, pr) },
-            onChangePassword = { id, np, done -> viewModel.resetPassword(id, np, done) },
+            onUpdateSchool = { n, e, p, a, pr, inst, yr -> viewModel.updateSchoolProfile(n, e, p, a, pr, inst, yr) },
+            onUpdateSchoolLogo = { uri -> viewModel.updateSchoolLogo(uri) },
+            onAddAuthorizedStaff = { n, e, m, r -> viewModel.addAuthorizedStaff(n, e, m, r) },
+            onToggleStaffActive = { email, active -> viewModel.toggleStaffActive(email, active) },
             onTogglePermission = { viewModel.togglePermission(it) },
             onToggleOffline = { viewModel.toggleOfflineMode() },
             onToggleDarkTheme = { viewModel.toggleDarkTheme() },
+            onSetThemeMode = { viewModel.setThemeMode(it) },
             onSyncAll = { viewModel.syncAllNow() }
         )
 
@@ -473,11 +486,14 @@ private fun ActiveScreenRouter(
             state = state,
             isSyncOnly = true,
             onBack = { viewModel.closeSubScreen() },
-            onUpdateSchool = { _, _, _, _, _ -> },
-            onChangePassword = { _, _, _ -> },
+            onUpdateSchool = { _, _, _, _, _, _, _ -> },
+            onUpdateSchoolLogo = {},
+            onAddAuthorizedStaff = { _, _, _, _ -> },
+            onToggleStaffActive = { _, _ -> },
             onTogglePermission = {},
             onToggleOffline = { viewModel.toggleOfflineMode() },
             onToggleDarkTheme = { viewModel.toggleDarkTheme() },
+            onSetThemeMode = { viewModel.setThemeMode(it) },
             onSyncAll = { viewModel.syncAllNow() }
         )
 
@@ -485,7 +501,6 @@ private fun ActiveScreenRouter(
             when (state.currentTab) {
                 MainTab.DASHBOARD -> DashboardScreen(
                     state = state,
-                    onSelectPreviewMode = { viewModel.setPreviewMode(it) },
                     onSelectTab = { viewModel.selectTab(it) },
                     onOpenSubScreen = { viewModel.openSubScreen(it) },
                     onOpenStudentProfile = { viewModel.selectStudent(it) },
@@ -497,13 +512,17 @@ private fun ActiveScreenRouter(
                     onSelectStudent = { viewModel.selectStudent(it) },
                     onStartAdmission = { viewModel.openSubScreen(SubScreen.ADMISSION_WIZARD) },
                     onOpenFeeCollection = { viewModel.selectTab(MainTab.FEES) },
+                    onUpdateStudent = { viewModel.updateStudentDetails(it) },
+                    onDeleteStudent = { viewModel.deleteStudent(it) },
                     onEditId = { oldId, newId -> viewModel.renameStudentId(oldId, newId) },
                     onExportPdf = { viewModel.exportDocumentPdf(it) },
+                    onExportCsv = { title, prefix, headers, rows -> viewModel.exportReportCsv(title, prefix, headers, rows) },
                     onPrintDoc = { viewModel.printDocumentReal(it) }
                 )
 
                 MainTab.ATTENDANCE -> AttendanceScreen(
                     state = state,
+                    onSelectDate = { key, label -> viewModel.selectAttendanceDate(key, label) },
                     onSetStudentAttendance = { id, st -> viewModel.setStudentAttendance(id, st) },
                     onMarkAll = { ids, st -> viewModel.markAllAttendance(ids, st) },
                     onSaveAttendance = { viewModel.saveAttendanceWithMessage() },
@@ -514,13 +533,14 @@ private fun ActiveScreenRouter(
 
                 MainTab.FEES -> FeeManagementScreen(
                     state = state,
-                    onRecordPayment = { id, m, ft, tf, paid, method, rem ->
-                        viewModel.recordManualPayment(id, m, ft, tf, paid, method, rem)
+                    onRecordPayment = { id, m, ft, tf, paid, waiver, trx, method, rem ->
+                        viewModel.recordManualPayment(id, m, ft, tf, paid, waiver, trx, method, rem)
                     },
                     onPreviewDoc = { viewModel.openDocumentPreview(it) },
                     onExportPdf = { viewModel.exportDocumentPdf(it) },
                     onPrintDoc = { viewModel.printDocumentReal(it) },
-                    onUpdateClassFee = { cls, fee -> viewModel.updateClassFee(cls, fee) },
+                    onUpdateClassFees = { cls, monthly, adm, ex -> viewModel.updateClassFees(cls, monthly, adm, ex) },
+                    onSendBulkDueSms = { cnt, msg -> viewModel.sendSmsTemplate("বকেয়া বেতন তাগাদা", "সকল বকেয়া অভিভাবক", cnt, msg) },
                     onShowMessage = { viewModel.showMessage(it) }
                 )
 
@@ -535,19 +555,24 @@ private fun ActiveScreenRouter(
                 MainTab.QUESTIONS -> QuestionPaperScreen(
                     state = state,
                     onBack = null,
-                    onAddQuestion = { t, p, a, m, b -> viewModel.addQuestion(t, p, a, m, b) },
+                    onAddQuestion = { t, p, a, m, b, sub, cls, brd, yr, oa, ob, oc, od ->
+                        viewModel.addQuestion(t, p, a, m, b, sub, cls, brd, yr, oa, ob, oc, od)
+                    },
+                    onUpdateQuestion = { viewModel.updateQuestion(it) },
+                    onDuplicateQuestion = { viewModel.duplicateQuestion(it) },
                     onDeleteQuestion = { viewModel.deleteQuestion(it) },
                     onMoveUp = { viewModel.moveQuestionUp(it) },
                     onPreviewDoc = { viewModel.openDocumentPreview(it) },
                     onExportPdf = { viewModel.exportDocumentPdf(it) },
-                    onPrintDoc = { viewModel.printDocumentReal(it) }
+                    onPrintDoc = { viewModel.printDocumentReal(it) },
+                    onExportOmrPdf = { title, cnt -> viewModel.exportOmrPdf(title, cnt) },
+                    onPrintOmrSheet = { title, cnt -> viewModel.printOmrSheet(title, cnt) }
                 )
 
                 MainTab.MORE -> MoreModulesHubScreen(
                     state = state,
                     onOpenSubScreen = { viewModel.openSubScreen(it) },
-                    onSwitchRoleClick = onShowRoleSwitcher,
-                    onLogout = { viewModel.logout() }
+                    onLogout = onLogout
                 )
             }
         }

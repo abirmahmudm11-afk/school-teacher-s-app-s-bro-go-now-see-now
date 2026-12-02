@@ -12,6 +12,7 @@ import androidx.room.RoomDatabase
         StudentEntity::class,
         TeacherEntity::class,
         RoutineSlotEntity::class,
+        ExamEntity::class,
         FeeReceiptEntity::class,
         AttendanceRecordEntity::class,
         MarkEntryEntity::class,
@@ -22,7 +23,7 @@ import androidx.room.RoomDatabase
         AppSettingEntity::class,
         SyncQueueEntity::class
     ],
-    version = 3,
+    version = 5,
     exportSchema = false
 )
 abstract class SchoolDatabase : RoomDatabase() {
@@ -31,6 +32,7 @@ abstract class SchoolDatabase : RoomDatabase() {
     abstract fun studentDao(): StudentDao
     abstract fun teacherDao(): TeacherDao
     abstract fun routineDao(): RoutineDao
+    abstract fun examDao(): ExamDao
     abstract fun feeReceiptDao(): FeeReceiptDao
     abstract fun attendanceDao(): AttendanceDao
     abstract fun markEntryDao(): MarkEntryDao

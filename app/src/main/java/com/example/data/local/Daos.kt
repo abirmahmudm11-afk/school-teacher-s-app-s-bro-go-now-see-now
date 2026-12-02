@@ -29,6 +29,12 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE LOWER(email) = LOWER(:identifier) OR mobile = :identifier OR user_id = :identifier LIMIT 1")
     suspend fun findByIdentifier(identifier: String): UserEntity?
 
+    @Query("SELECT * FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1")
+    suspend fun findByEmail(email: String): UserEntity?
+
+    @Query("UPDATE users SET is_active = :active WHERE LOWER(email) = LOWER(:email)")
+    suspend fun setUserActiveByEmail(email: String, active: Boolean)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUser(user: UserEntity)
 
@@ -47,13 +53,13 @@ interface StudentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStudents(students: List<StudentEntity>)
 
-    @Query("UPDATE students SET paid_this_month = :paidThisMonth, total_due = :totalDue WHERE student_id = :studentId")
-    suspend fun updateStudentFeeBalance(studentId: String, paidThisMonth: Int, totalDue: Int)
+    @Query("UPDATE students SET paid_this_month = :paidThisMonth, total_due = :totalDue, advance_balance = :advanceBalance, waiver_amount = :waiverAmount WHERE student_id = :studentId")
+    suspend fun updateStudentFeeBalance(studentId: String, paidThisMonth: Int, totalDue: Int, advanceBalance: Int = 0, waiverAmount: Int = 0)
 
     @Query("UPDATE students SET photo_path = :photoPath WHERE student_id = :studentId")
     suspend fun updateStudentPhoto(studentId: String, photoPath: String?)
 
-    @Query("UPDATE students SET sync_state = 'SYNCED', status = 'সক্রিয়' WHERE sync_state != 'SYNCED' AND status != 'অনলাইন আবেদন'")
+    @Query("UPDATE students SET sync_state = 'SYNCED', status = 'সক্রিয়' WHERE sync_state != 'SYNCED' AND status != 'অনলাইন আবেদন' AND status != 'প্রত্যাখ্যাত'")
     suspend fun markAllStudentsSynced()
 
     @Query("DELETE FROM students WHERE student_id = :studentId")
@@ -76,6 +82,12 @@ interface TeacherDao {
 
     @Query("UPDATE teachers SET account_active = :active WHERE teacher_id = :teacherId")
     suspend fun setTeacherActive(teacherId: String, active: Boolean)
+
+    @Query("UPDATE teachers SET salary_status = :salaryStatus WHERE teacher_id = :teacherId")
+    suspend fun updateSalaryStatus(teacherId: String, salaryStatus: String)
+
+    @Query("DELETE FROM teachers WHERE teacher_id = :teacherId")
+    suspend fun deleteTeacher(teacherId: String)
 }
 
 @Dao
@@ -88,6 +100,21 @@ interface RoutineDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSlots(slots: List<RoutineSlotEntity>)
+
+    @Query("DELETE FROM routine_slots WHERE slot_id = :slotId")
+    suspend fun deleteSlot(slotId: String)
+}
+
+@Dao
+interface ExamDao {
+    @Query("SELECT * FROM exams ORDER BY created_at_ms DESC")
+    fun observeAllExams(): Flow<List<ExamEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExam(exam: ExamEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExams(exams: List<ExamEntity>)
 }
 
 @Dao
@@ -100,6 +127,9 @@ interface FeeReceiptDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReceipts(receipts: List<FeeReceiptEntity>)
+
+    @Query("UPDATE fee_receipts SET student_id = :newId WHERE student_id = :oldId")
+    suspend fun updateStudentId(oldId: String, newId: String)
 }
 
 @Dao
@@ -107,11 +137,17 @@ interface AttendanceDao {
     @Query("SELECT * FROM attendance_records WHERE date_key = :dateKey ORDER BY updated_at_ms DESC")
     fun observeAttendanceForDate(dateKey: String): Flow<List<AttendanceRecordEntity>>
 
+    @Query("SELECT * FROM attendance_records ORDER BY date_key DESC, updated_at_ms DESC")
+    fun observeAllAttendanceRecords(): Flow<List<AttendanceRecordEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecord(record: AttendanceRecordEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRecords(records: List<AttendanceRecordEntity>)
+
+    @Query("UPDATE attendance_records SET student_id = :newId WHERE student_id = :oldId")
+    suspend fun updateStudentId(oldId: String, newId: String)
 }
 
 @Dao
@@ -124,6 +160,9 @@ interface MarkEntryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMarks(marks: List<MarkEntryEntity>)
+
+    @Query("UPDATE mark_entries SET student_id = :newId WHERE student_id = :oldId")
+    suspend fun updateStudentId(oldId: String, newId: String)
 }
 
 @Dao
@@ -151,11 +190,14 @@ interface CertificateDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCertificates(certificates: List<CertificateEntity>)
+
+    @Query("UPDATE certificates SET student_id = :newId WHERE student_id = :oldId")
+    suspend fun updateStudentId(oldId: String, newId: String)
 }
 
 @Dao
 interface NoticeDao {
-    @Query("SELECT * FROM notices ORDER BY created_at_ms DESC")
+    @Query("SELECT * FROM notices ORDER BY is_pinned DESC, created_at_ms DESC")
     fun observeAllNotices(): Flow<List<NoticeEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -163,6 +205,9 @@ interface NoticeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotices(notices: List<NoticeEntity>)
+
+    @Query("DELETE FROM notices WHERE notice_id = :noticeId")
+    suspend fun deleteNotice(noticeId: String)
 }
 
 @Dao

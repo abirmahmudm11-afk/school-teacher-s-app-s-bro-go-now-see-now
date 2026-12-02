@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,12 +24,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,19 +53,31 @@ fun StudentHubScreen(
     onSelectStudent: (String) -> Unit,
     onStartAdmission: () -> Unit,
     onOpenFeeCollection: () -> Unit,
+    onUpdateStudent: (StudentRecord) -> Unit,
+    onDeleteStudent: (String) -> Unit,
     onEditId: (String, String) -> Unit,
     onExportPdf: (DocumentPreviewData) -> Unit,
+    onExportCsv: (String, String, List<String>, List<List<String>>) -> Unit,
     onPrintDoc: (DocumentPreviewData) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedClass by remember { mutableStateOf("সকল শ্রেণি") }
     var selectedSection by remember { mutableStateOf("সকল শাখা") }
     var selectedShift by remember { mutableStateOf("সকল শিফট") }
     var selectedStatus by remember { mutableStateOf("সকল অবস্থা") }
+    var currentPage by remember { mutableIntStateOf(0) }
+    val pageSize = 6
     var idCardStudent by remember { mutableStateOf<StudentRecord?>(null) }
+    var editingStudent by remember { mutableStateOf<StudentRecord?>(null) }
+    var deletingStudent by remember { mutableStateOf<StudentRecord?>(null) }
 
-    val classOptions = listOf("সকল শ্রেণি", "প্লে গ্রুপ", "দ্বিতীয় শ্রেণি", "তৃতীয় শ্রেণি", "চতুর্থ শ্রেণি", "পঞ্চম শ্রেণি")
+    val classOptions = remember(state.enabledClasses, state.students) {
+        val active = state.enabledClasses.filterValues { it }.keys.toList()
+        val fromStudents = state.students.map { it.className }.distinct()
+        listOf("সকল শ্রেণি") + (active + fromStudents).distinct()
+    }
     val canAdmit = RoleManager.hasPermission(state.currentRole, RbacPermission.MANAGE_ADMISSIONS, state.customPermissions)
     val canCollectFees = RoleManager.hasPermission(state.currentRole, RbacPermission.COLLECT_FEES, state.customPermissions)
 
@@ -79,14 +88,31 @@ fun StudentHubScreen(
                 s.nameBn.contains(q, ignoreCase = true) ||
                 s.id.contains(q, ignoreCase = true) ||
                 s.registrationNo.contains(q, ignoreCase = true) ||
+                s.abedonNumber.contains(q, ignoreCase = true) ||
                 s.guardianMobile.contains(q) ||
-                s.roll.toString() == q
+                s.roll.toString() == q ||
+                s.roll.toBn() == q
             val matchesClass = selectedClass == "সকল শ্রেণি" || s.className == selectedClass
             val matchesSection = selectedSection == "সকল শাখা" || s.section == selectedSection
             val matchesShift = selectedShift == "সকল শিফট" || s.shift == selectedShift
-            val matchesStatus = selectedStatus == "সকল অবস্থা" || s.status == selectedStatus
+            val matchesStatus = when (selectedStatus) {
+                "সকল অবস্থা" -> true
+                "বকেয়া" -> s.totalDue > 0
+                else -> s.status == selectedStatus
+            }
             matchesQuery && matchesClass && matchesSection && matchesShift && matchesStatus
         }
+    }
+
+    val totalPages = ((filtered.size - 1).coerceAtLeast(0) / pageSize) + 1
+    val safePage = currentPage.coerceIn(0, totalPages - 1)
+    val pagedStudents = remember(filtered, safePage) {
+        val start = safePage * pageSize
+        filtered.drop(start).take(pageSize)
+    }
+
+    LaunchedEffect(searchQuery, selectedClass, selectedSection, selectedShift, selectedStatus) {
+        currentPage = 0
     }
 
     Column(
@@ -100,23 +126,51 @@ fun StudentHubScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.students_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "তালিকাভুক্ত: ${filtered.size.toBn()} জন • শিক্ষাবর্ষ ${state.schoolProfile.academicYear}",
+                    "মোট ${filtered.size.toBn()} জন • পৃষ্ঠা ${(safePage + 1).toBn()}/${totalPages.toBn()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (canAdmit) {
-                Button(
-                    onClick = onStartAdmission,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("start_admission_button")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        val doc = DocumentPreviewData(
+                            title = "শিক্ষার্থী তালিকা (${selectedClass})",
+                            subtitle = "মোট ${filtered.size.toBn()} জন • শিক্ষাবর্ষ ${state.schoolProfile.academicYear}",
+                            filePrefix = "Student_List",
+                            badge = "LIST",
+                            lines = filtered.map { "${it.id} (রোল ${it.roll.toBn()})" to "${it.nameBn} • ${it.className} (${it.section}) • ${it.guardianMobile}" }
+                        )
+                        onExportPdf(doc)
+                    }
                 ) {
-                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_new_admission))
+                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = "PDF তালিকা", tint = EmeraldPrimary)
+                }
+                IconButton(
+                    onClick = {
+                        onExportCsv(
+                            "শিক্ষার্থী তালিকা",
+                            "Students_List",
+                            listOf("ID", "RegNo", "Name", "Class", "Section", "Roll", "GuardianMobile", "Due", "Status"),
+                            filtered.map { listOf(it.id, it.registrationNo, it.nameBn, it.className, it.section, it.roll.toString(), it.guardianMobile, it.totalDue.toString(), it.status) }
+                        )
+                    }
+                ) {
+                    Icon(Icons.Outlined.TableView, contentDescription = "CSV তালিকা", tint = SlateIndigo)
+                }
+                if (canAdmit) {
+                    Button(
+                        onClick = onStartAdmission,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("start_admission_button")
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_new_admission))
+                    }
                 }
             }
         }
@@ -150,10 +204,10 @@ fun StudentHubScreen(
             listOf("সকল শাখা", "ক", "খ", "গ").forEach { sec ->
                 FilterChip(selected = selectedSection == sec, onClick = { selectedSection = sec }, label = { Text(if (sec == "সকল শাখা") sec else "$sec শাখা") })
             }
-            listOf("সকল শিফট", "প্রভাতি", "দিবা").forEach { sh ->
+            listOf("সকল শিফট", "প্রভাতি", "দিবা", "দিবারাত্রি").forEach { sh ->
                 FilterChip(selected = selectedShift == sh, onClick = { selectedShift = sh }, label = { Text(sh) })
             }
-            listOf("সকল অবস্থা", "সক্রিয়", "অনলাইন আবেদন").forEach { st ->
+            listOf("সকল অবস্থা", "সক্রিয়", "বকেয়া", "অনলাইন আবেদন", "অফলাইন ড্রাফট", "প্রত্যাখ্যাত").forEach { st ->
                 FilterChip(selected = selectedStatus == st, onClick = { selectedStatus = st }, label = { Text(st) })
             }
         }
@@ -177,14 +231,52 @@ fun StudentHubScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 100.dp)
             ) {
-                items(filtered, key = { it.id }) { student ->
+                items(pagedStudents, key = { it.id }) { student ->
                     StudentListCard(
                         student = student,
                         canCollectFees = canCollectFees,
                         onClick = { onSelectStudent(student.id) },
                         onIdCardClick = { idCardStudent = student },
-                        onFeeClick = onOpenFeeCollection
+                        onFeeClick = onOpenFeeCollection,
+                        onEditClick = { editingStudent = student },
+                        onDeleteClick = { deletingStudent = student },
+                        onSmsClick = {
+                            SchoolIntentActions.sendSmsApp(
+                                context,
+                                student.guardianMobile,
+                                "${state.schoolProfile.nameBn}: শিক্ষার্থী ${student.nameBn} (${student.className}) সংক্রান্ত তথ্য।"
+                            )
+                        }
                     )
+                }
+                if (totalPages > 1) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { if (safePage > 0) currentPage = safePage - 1 },
+                                enabled = safePage > 0,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("পূর্ববর্তী")
+                            }
+                            Text(
+                                "পৃষ্ঠা ${(safePage + 1).toBn()} / ${totalPages.toBn()}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Button(
+                                onClick = { if (safePage < totalPages - 1) currentPage = safePage + 1 },
+                                enabled = safePage < totalPages - 1,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("পরবর্তী")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -203,6 +295,36 @@ fun StudentHubScreen(
             onDismiss = { idCardStudent = null }
         )
     }
+
+    if (editingStudent != null) {
+        StudentQuickEditDialog(
+            student = editingStudent!!,
+            onDismiss = { editingStudent = null },
+            onSave = { updated ->
+                onUpdateStudent(updated)
+                editingStudent = null
+            }
+        )
+    }
+
+    if (deletingStudent != null) {
+        val target = deletingStudent!!
+        AlertDialog(
+            onDismissRequest = { deletingStudent = null },
+            title = { Text("শিক্ষার্থী মুছে ফেলুন?") },
+            text = { Text("${target.nameBn} (${target.id})-কে তালিকা থেকে স্থায়ীভাবে মুছে ফেলতে চান?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteStudent(target.id)
+                        deletingStudent = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusAbsentRed)
+                ) { Text("মুছে ফেলুন") }
+            },
+            dismissButton = { TextButton(onClick = { deletingStudent = null }) { Text("বাতিল") } }
+        )
+    }
 }
 
 @Composable
@@ -211,7 +333,10 @@ private fun StudentListCard(
     canCollectFees: Boolean,
     onClick: () -> Unit,
     onIdCardClick: () -> Unit,
-    onFeeClick: () -> Unit
+    onFeeClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onSmsClick: () -> Unit
 ) {
     val context = LocalContext.current
     Surface(
@@ -224,7 +349,7 @@ private fun StudentListCard(
         tonalElevation = 1.dp,
         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AvatarImage(
                     photoPath = student.photoPath,
@@ -245,41 +370,68 @@ private fun StudentListCard(
                         )
                         FeeStatusPill(status = student.feeStatus)
                     }
-                    Text(
-                        "${student.className} (${student.section}) • রোল: ${student.roll.toBn()} • ${student.shift}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "${student.className} (${student.section}) • রোল: ${student.roll.toBn()} • ${student.shift}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            color = if (student.status == "সক্রিয়") StatusPresentBg else if (student.status == "প্রত্যাখ্যাত") StatusAbsentBg else AcademicAmberContainer,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                student.status,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (student.status == "সক্রিয়") StatusPresentGreen else if (student.status == "প্রত্যাখ্যাত") StatusAbsentRed else OnAcademicAmberContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
                         "আইডি: ${student.id} • ${student.guardianMobile}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                IconButton(
-                    onClick = { SchoolIntentActions.dialNumber(context, student.guardianMobile) },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(Icons.Rounded.Call, contentDescription = "অভিভাবককে কল", tint = EmeraldPrimary)
+                if (student.guardianMobile.isNotBlank()) {
+                    IconButton(
+                        onClick = { SchoolIntentActions.dialNumber(context, student.guardianMobile) },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.Rounded.Call, contentDescription = "অভিভাবককে কল", tint = EmeraldPrimary)
+                    }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onClick, modifier = Modifier.weight(1f)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("প্রোফাইল")
+                    Spacer(Modifier.width(3.dp))
+                    Text("প্রোফাইল", style = MaterialTheme.typography.labelMedium)
                 }
-                TextButton(onClick = onIdCardClick, modifier = Modifier.weight(1f)) {
+                TextButton(onClick = onIdCardClick, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("আইডি কার্ড")
+                    Spacer(Modifier.width(3.dp))
+                    Text("ID কার্ড", style = MaterialTheme.typography.labelMedium)
                 }
                 if (canCollectFees) {
-                    FilledTonalButton(onClick = onFeeClick, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    TextButton(onClick = onFeeClick, contentPadding = PaddingValues(horizontal = 8.dp)) {
                         Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("বেতন")
+                        Spacer(Modifier.width(3.dp))
+                        Text("বেতন", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Row {
+                    IconButton(onClick = onSmsClick, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Sms, contentDescription = "SMS", modifier = Modifier.size(17.dp), tint = SlateIndigo)
+                    }
+                    IconButton(onClick = onEditClick, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "সম্পাদনা", modifier = Modifier.size(17.dp), tint = EmeraldPrimary)
+                    }
+                    IconButton(onClick = onDeleteClick, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "মুছুন", modifier = Modifier.size(17.dp), tint = StatusAbsentRed)
                     }
                 }
             }
@@ -291,8 +443,10 @@ private fun StudentListCard(
 fun StudentProfileScreen(
     student: StudentRecord,
     school: SchoolProfile,
+    attendancePercent: Int?,
     receipts: List<FeeReceipt>,
     marksRows: List<MarkEntryRow>,
+    certificates: List<CertificateRecord>,
     onBack: () -> Unit,
     onOpenFees: () -> Unit,
     onOpenSms: () -> Unit,
@@ -307,6 +461,7 @@ fun StudentProfileScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    var profileTab by remember { mutableIntStateOf(0) } // 5 tabs: সারসংক্ষেপ, হাজিরা, ফলাফল, বেতন, প্রত্যয়ন
     var showIdCard by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -349,10 +504,7 @@ fun StudentProfileScreen(
             Text(stringResource(R.string.student_profile_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
 
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color.Transparent
-        ) {
+        Surface(shape = RoundedCornerShape(24.dp), color = Color.Transparent) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -394,7 +546,6 @@ fun StudentProfileScreen(
             }
         }
 
-        // Real Action Buttons: Call Guardian, SMS Guardian, ID Card, Fees
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { SchoolIntentActions.dialNumber(context, student.guardianMobile) },
@@ -403,7 +554,7 @@ fun StudentProfileScreen(
             ) {
                 Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("কল করুন")
+                Text("কল")
             }
             FilledTonalButton(
                 onClick = {
@@ -418,7 +569,7 @@ fun StudentProfileScreen(
             ) {
                 Icon(Icons.Outlined.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("SMS অ্যাপ")
+                Text("SMS")
             }
             OutlinedButton(
                 onClick = { showIdCard = true },
@@ -427,28 +578,78 @@ fun StudentProfileScreen(
             ) {
                 Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("আইডি কার্ড")
+                Text("ID কার্ড")
             }
         }
 
-        ProfileSectionCard("১. ব্যক্তিগত তথ্য", listOf("জন্ম তারিখ" to student.dob, "লিঙ্গ" to student.gender, "রক্তের গ্রুপ" to student.bloodGroup, "ঠিকানা" to student.address))
-        ProfileSectionCard("২. ভর্তি ও শ্রেণি তথ্য", listOf("শিক্ষাবর্ষ" to student.academicYear, "শ্রেণি ও শাখা" to "${student.className} (${student.section})", "শিফট" to student.shift, "অবস্থা" to student.status))
-        ProfileSectionCard("৩-৫. পিতা, মাতা ও অভিভাবকের তথ্য", listOf("পিতার নাম" to student.fatherName, "মাতার নাম" to student.motherName, "অভিভাবকের নাম" to "${student.guardianName} (${student.guardianRelation})", "মোবাইল ও পেশা" to "${student.guardianMobile} • ${student.guardianOccupation}"))
-        ProfileSectionCard("৬. জন্ম নিবন্ধন রেফারেন্স", listOf("জন্ম নিবন্ধন নম্বর" to student.birthRegNo, "জন্ম নিবন্ধন PIN" to student.birthRegPin.ifBlank { "—" }, "যাচাই অবস্থা" to "Room ডাটাবেজে সংরক্ষিত"))
-        ProfileSectionCard("৭-৮. উপস্থিতি ও বেতন সারসংক্ষেপ", listOf("বার্ষিক উপস্থিতি হার" to "${student.attendancePercent.toBn()}%", "মাসিক বেতন" to "৳ ${student.monthlyFee.toBn()}", "চলতি মাসে পরিশোধ" to "৳ ${student.paidThisMonth.toBn()}", "মোট বকেয়া" to "৳ ${student.totalDue.toBn()}"))
-
-        if (marksRows.isNotEmpty()) {
-            ProfileSectionCard(
-                "ফলাফল ইতিহাস (${marksRows.size.toBn()}টি)",
-                marksRows.map { "${it.examName} (${it.subjectName})" to "${it.obtainedMarks.toBn()}/${it.fullMarks.toBn()} • GPA ${it.gpa} (${it.grade})" }
-            )
+        // 5-Tab Navigation
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("সারসংক্ষেপ", "হাজিরা", "ফলাফল", "বেতন", "প্রত্যয়ন").forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = profileTab == idx,
+                    onClick = { profileTab = idx },
+                    label = { Text(label) }
+                )
+            }
         }
 
-        if (receipts.isNotEmpty()) {
-            ProfileSectionCard(
-                "৯. রসিদের ইতিহাস (${receipts.size.toBn()}টি)",
-                receipts.map { "${it.receiptNo} (${it.dateBn})" to "৳${it.paidAmount.toBn()} • ${it.method.labelBn}" }
-            )
+        when (profileTab) {
+            0 -> {
+                ProfileSectionCard("১. ব্যক্তিগত তথ্য", listOf("জন্ম তারিখ" to student.dob, "লিঙ্গ" to student.gender, "রক্তের গ্রুপ" to student.bloodGroup, "ঠিকানা" to student.address))
+                ProfileSectionCard("২. ভর্তি ও শ্রেণি তথ্য", listOf("শিক্ষাবর্ষ" to student.academicYear, "শ্রেণি ও শাখা" to "${student.className} (${student.section})", "শিফট" to student.shift, "আবেদন নম্বর" to student.abedonNumber.ifBlank { "—" }, "অবস্থা" to student.status))
+                ProfileSectionCard("৩. পিতা, মাতা ও অভিভাবক", listOf("পিতার নাম" to student.fatherName, "মাতার নাম" to student.motherName, "অভিভাবকের নাম" to "${student.guardianName} (${student.guardianRelation})", "মোবাইল ও পেশা" to "${student.guardianMobile} • ${student.guardianOccupation}"))
+                ProfileSectionCard("৪. জন্ম নিবন্ধন রেফারেন্স", listOf("জন্ম নিবন্ধন নম্বর" to student.birthRegNo, "জন্ম নিবন্ধন PIN" to student.birthRegPin.ifBlank { "—" }))
+                if (!student.birthCertPhotoPath.isNullOrBlank()) {
+                    ProfileSectionCard("সংযুক্ত জন্ম সনদ ছবি", listOf("ফাইল" to "আপলোডকৃত কপি সংরক্ষিত আছে"))
+                }
+            }
+            1 -> {
+                ProfileSectionCard(
+                    "উপস্থিতি ইতিহাস",
+                    listOf(
+                        "বার্ষিক উপস্থিতি হার" to (attendancePercent?.let { "${it.toBn()}%" } ?: "হাজিরা রেকর্ড নেই"),
+                        "ভর্তির তারিখ" to student.admissionDateBn,
+                        "শিক্ষাবর্ষ" to student.academicYear
+                    )
+                )
+            }
+            2 -> {
+                if (marksRows.isEmpty()) {
+                    ProfileSectionCard("ফলাফল ইতিহাস", listOf("তথ্য" to "এই শিক্ষার্থীর কোনো পরীক্ষার নম্বর এখনো এন্ট্রি হয়নি"))
+                } else {
+                    ProfileSectionCard(
+                        "ফলাফল ইতিহাস (${marksRows.size.toBn()}টি বিষয়)",
+                        marksRows.map { "${it.examName} (${it.subjectName})" to "${it.obtainedMarks.toBn()}/${it.fullMarks.toBn()} • ${it.grade} (GPA ${it.gpa})" }
+                    )
+                }
+            }
+            3 -> {
+                ProfileSectionCard(
+                    "বেতন সারসংক্ষেপ",
+                    listOf(
+                        "মাসিক বেতন" to "৳ ${student.monthlyFee.toBn()}",
+                        "চলতি মাসে পরিশোধ" to "৳ ${student.paidThisMonth.toBn()}",
+                        "মোট বকেয়া" to "৳ ${student.totalDue.toBn()}",
+                        "অগ্রিম জমা" to "৳ ${student.advanceBalance.toBn()}"
+                    )
+                )
+                if (receipts.isNotEmpty()) {
+                    ProfileSectionCard(
+                        "রসিদের ইতিহাস (${receipts.size.toBn()}টি)",
+                        receipts.map { "${it.receiptNo} (${it.dateBn})" to "৳${it.paidAmount.toBn()} • ${it.method.labelBn}" }
+                    )
+                }
+            }
+            else -> {
+                if (certificates.isEmpty()) {
+                    ProfileSectionCard("প্রত্যয়ন ও সনদ ইতিহাস", listOf("তথ্য" to "এখনো কোনো প্রত্যয়নপত্র ইস্যু করা হয়নি"))
+                } else {
+                    ProfileSectionCard(
+                        "প্রত্যয়ন ও সনদ ইতিহাস (${certificates.size.toBn()}টি)",
+                        certificates.map { "${it.certNo} • ${it.typeBn}" to "${it.dateBn} (${it.purposeBn})" }
+                    )
+                }
+            }
         }
 
         DocumentActionButtons(
@@ -484,35 +685,13 @@ fun StudentProfileScreen(
     }
 
     if (showEditDialog) {
-        var editName by remember(student) { mutableStateOf(student.nameBn) }
-        var editRoll by remember(student) { mutableStateOf(student.roll.toString()) }
-        var editMobile by remember(student) { mutableStateOf(student.guardianMobile) }
-        var editAddress by remember(student) { mutableStateOf(student.address) }
-        AlertDialog(
-            onDismissRequest = { showEditDialog = false },
-            title = { Text("শিক্ষার্থীর তথ্য সম্পাদনা") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("শিক্ষার্থীর নাম") }, singleLine = true)
-                    OutlinedTextField(value = editRoll, onValueChange = { editRoll = it.filter(Char::isDigit) }, label = { Text("রোল নম্বর") }, singleLine = true)
-                    OutlinedTextField(value = editMobile, onValueChange = { editMobile = it }, label = { Text("অভিভাবকের মোবাইল") }, singleLine = true)
-                    OutlinedTextField(value = editAddress, onValueChange = { editAddress = it }, label = { Text("ঠিকানা") })
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onUpdateStudent(
-                        student.copy(
-                            nameBn = editName.ifBlank { student.nameBn },
-                            roll = editRoll.toIntOrNull() ?: student.roll,
-                            guardianMobile = editMobile.ifBlank { student.guardianMobile },
-                            address = editAddress.ifBlank { student.address }
-                        )
-                    )
-                    showEditDialog = false
-                }) { Text("সংরক্ষণ") }
-            },
-            dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("বাতিল") } }
+        StudentQuickEditDialog(
+            student = student,
+            onDismiss = { showEditDialog = false },
+            onSave = { updated ->
+                onUpdateStudent(updated)
+                showEditDialog = false
+            }
         )
     }
 
@@ -532,9 +711,55 @@ fun StudentProfileScreen(
     }
 }
 
+@Composable
+private fun StudentQuickEditDialog(
+    student: StudentRecord,
+    onDismiss: () -> Unit,
+    onSave: (StudentRecord) -> Unit
+) {
+    var editName by remember(student) { mutableStateOf(student.nameBn) }
+    var editRoll by remember(student) { mutableStateOf(student.roll.toString()) }
+    var editMobile by remember(student) { mutableStateOf(student.guardianMobile) }
+    var editAddress by remember(student) { mutableStateOf(student.address) }
+    var editClass by remember(student) { mutableStateOf(student.className) }
+    var editSection by remember(student) { mutableStateOf(student.section) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("শিক্ষার্থীর তথ্য সম্পাদনা") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("শিক্ষার্থীর নাম") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = editClass, onValueChange = { editClass = it }, label = { Text("শ্রেণি") }, singleLine = true, modifier = Modifier.weight(1.4f))
+                    OutlinedTextField(value = editSection, onValueChange = { editSection = it }, label = { Text("শাখা") }, singleLine = true, modifier = Modifier.weight(0.6f))
+                }
+                OutlinedTextField(value = editRoll, onValueChange = { editRoll = it.filter(Char::isDigit) }, label = { Text("রোল নম্বর") }, singleLine = true)
+                OutlinedTextField(value = editMobile, onValueChange = { editMobile = it }, label = { Text("অভিভাবকের মোবাইল") }, singleLine = true)
+                OutlinedTextField(value = editAddress, onValueChange = { editAddress = it }, label = { Text("ঠিকানা") })
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(
+                    student.copy(
+                        nameBn = editName.ifBlank { student.nameBn },
+                        className = editClass.ifBlank { student.className },
+                        section = editSection.ifBlank { student.section },
+                        roll = editRoll.toIntOrNull() ?: student.roll,
+                        guardianMobile = editMobile.ifBlank { student.guardianMobile },
+                        address = editAddress.ifBlank { student.address }
+                    )
+                )
+            }) { Text("সংরক্ষণ") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("বাতিল") } }
+    )
+}
+
 private fun buildStudentIdDoc(student: StudentRecord) = DocumentPreviewData(
     title = "অফিশিয়াল স্টুডেন্ট আইডি কার্ড",
-    subtitle = "শিক্ষার্থী আইডি: ${student.id} • শিক্ষাবর্ষ ${student.academicYear}",
+    subtitle = "শিক্ষার্থী আইডি: ${student.id} • মেয়াদ: ৩১/১২/${student.academicYear}",
     filePrefix = "ID_Card_${student.id}",
     badge = "ID CARD",
     lines = listOf(
@@ -545,7 +770,8 @@ private fun buildStudentIdDoc(student: StudentRecord) = DocumentPreviewData(
         "রক্তের গ্রুপ" to student.bloodGroup,
         "জন্ম তারিখ" to student.dob,
         "অভিভাবকের নাম" to student.guardianName,
-        "জরুরি যোগাযোগ" to student.guardianMobile
+        "জরুরি যোগাযোগ" to student.guardianMobile,
+        "কার্ডের মেয়াদ" to "৩১/১২/${student.academicYear}"
     ),
     bodyParagraph = "এই আইডি কার্ডটি হারিয়ে গেলে অনুগ্রহ করে বিদ্যালয়ের অফিসে জমা দেওয়ার জন্য অনুরোধ করা হলো।"
 )
@@ -608,14 +834,17 @@ fun StudentIdCardBottomSheet(
                             .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_school_crest),
-                                contentDescription = null,
-                                modifier = Modifier.size(38.dp).clip(CircleShape).background(Color.White)
+                            AvatarImage(
+                                photoPath = school.logoPath,
+                                fallbackResId = R.drawable.img_school_crest,
+                                contentDescription = school.nameBn,
+                                size = 38.dp,
+                                shape = CircleShape,
+                                modifier = Modifier.background(Color.White, CircleShape)
                             )
                             Column {
                                 Text(school.nameBn, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("অফিশিয়াল স্টুডেন্ট আইডি • ${student.academicYear}", color = AcademicAmberContainer, style = MaterialTheme.typography.labelSmall)
+                                Text("অফিশিয়াল স্টুডেন্ট আইডি • মেয়াদ: ৩১/১২/${student.academicYear}", color = AcademicAmberContainer, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -645,6 +874,7 @@ fun StudentIdCardBottomSheet(
                                 Text("শ্রেণি: ${student.className} (${student.section})", style = MaterialTheme.typography.bodySmall, color = Color(0xFF374151))
                                 Text("রোল: ${student.roll.toBn()} • রক্তের গ্রুপ: ${student.bloodGroup}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF374151))
                                 Text("অভিভাবক: ${student.guardianMobile}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF374151))
+                                Text("মেয়াদ: ৩১/১২/${student.academicYear}", style = MaterialTheme.typography.labelSmall, color = EmeraldPrimary, fontWeight = FontWeight.Bold)
                             }
                             QrCodeCanvas(seed = student.id, modifier = Modifier.size(66.dp))
                         }
@@ -703,45 +933,51 @@ fun AdmissionWizardScreen(
         className: String, section: String, shift: String,
         nameBn: String, roll: Int, dob: String, gender: String, bloodGroup: String, address: String, birthRegNo: String, birthRegPin: String,
         fatherName: String, motherName: String, guardianName: String, guardianMobile: String, occupation: String, relation: String,
-        photoPath: String?,
+        photoPath: String?, birthCertPhotoPath: String?,
         isOnlineApplication: Boolean
     ) -> Pair<StudentRecord, FeeReceipt>,
     onApproveOnlineApplication: (String) -> Unit,
+    onRejectOnlineApplication: (String) -> Unit,
     onOpenStudentProfile: (String) -> Unit,
     onPreviewDoc: (DocumentPreviewData) -> Unit,
     onExportPdf: (DocumentPreviewData) -> Unit,
-    onPrintDoc: (DocumentPreviewData) -> Unit
+    onPrintDoc: (DocumentPreviewData) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var admissionMode by remember { mutableIntStateOf(0) } // 0 = Office/Offline Wizard, 1 = Online Applications & Approval
+    var admissionMode by remember { mutableIntStateOf(0) } // 0 = Office 1-min Wizard, 1 = Online Applications & Approval
     var step by remember { mutableIntStateOf(1) }
 
-    var selectedClass by remember { mutableStateOf("পঞ্চম শ্রেণি") }
+    val activeClasses = remember(state.enabledClasses, state.classConfigs) {
+        state.enabledClasses.filterValues { it }.keys.toList()
+            .ifEmpty { listOf("প্লে গ্রুপ", "প্রথম শ্রেণি", "দ্বিতীয় শ্রেণি", "তৃতীয় শ্রেণি", "চতুর্থ শ্রেণি", "পঞ্চম শ্রেণি") }
+    }
+
+    var selectedClass by remember(activeClasses) { mutableStateOf(activeClasses.firstOrNull { it == "পঞ্চম শ্রেণি" } ?: activeClasses.first()) }
     var selectedSection by remember { mutableStateOf("ক") }
     var selectedShift by remember { mutableStateOf("প্রভাতি") }
     var studentName by remember { mutableStateOf("") }
-    var rollText by remember { mutableStateOf((state.students.size + 1).toString()) }
-    var dob by remember { mutableStateOf("১৫/০৪/২০১৬") }
+    var rollText by remember { mutableStateOf(if (state.students.isEmpty()) "1" else (state.students.size + 1).toString()) }
+    var dob by remember { mutableStateOf("") }
     var gender by remember { mutableStateOf("ছেলে") }
     var bloodGroup by remember { mutableStateOf("O+") }
-    var address by remember { mutableStateOf("মিরপুর-১০, ঢাকা") }
-    var birthRegNo by remember { mutableStateOf("২০১৬২৬১১২২৩৩৪৪৫৫৬") }
-    var birthRegPin by remember { mutableStateOf("4829") }
+    var address by remember { mutableStateOf("") }
+    var birthRegNo by remember { mutableStateOf("") }
+    var birthRegPin by remember { mutableStateOf("") }
     var fatherName by remember { mutableStateOf("") }
     var motherName by remember { mutableStateOf("") }
     var guardianName by remember { mutableStateOf("") }
-    var guardianMobile by remember { mutableStateOf("০১৭") }
-    var occupation by remember { mutableStateOf("ব্যবসা") }
-    var relation by remember { mutableStateOf("পিতা") }
+    var guardianMobile by remember { mutableStateOf("") }
+    var occupation by remember { mutableStateOf("") }
+    var relation by remember { mutableStateOf("") }
     var pickedPhotoPath by remember { mutableStateOf<String?>(null) }
+    var birthCertPhotoPath by remember { mutableStateOf<String?>(null) }
     var createdResult by remember { mutableStateOf<Pair<StudentRecord, FeeReceipt>?>(null) }
     var showIdCardPreview by remember { mutableStateOf(false) }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             scope.launch {
                 val saved = withContext(Dispatchers.IO) {
@@ -752,8 +988,16 @@ fun AdmissionWizardScreen(
         }
     }
 
-    val activeClasses = state.enabledClasses.filterValues { it }.keys.toList()
-        .ifEmpty { listOf("প্লে গ্রুপ", "প্রথম শ্রেণি", "দ্বিতীয় শ্রেণি", "তৃতীয় শ্রেণি", "চতুর্থ শ্রেণি", "পঞ্চম শ্রেণি") }
+    val birthCertPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    SchoolMediaHelper.saveAvatarFromUri(context, uri, "BCERT_${System.currentTimeMillis()}")
+                }
+                birthCertPhotoPath = saved
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -767,7 +1011,7 @@ fun AdmissionWizardScreen(
             Column {
                 Text(stringResource(R.string.admission_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    if (state.isOffline) "অফলাইন ড্রাফট মোড সক্রিয় (Room)" else "অফিস ও অনলাইন অনুমোদিত ভর্তি",
+                    if (state.isOffline) "অফলাইন ড্রাফট মোড সক্রিয় (Room)" else "১-মিনিটে অফিস ভর্তি ও অনলাইন আবেদন",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.isOffline) StatusLateAmber else MaterialTheme.colorScheme.primary
                 )
@@ -780,9 +1024,10 @@ fun AdmissionWizardScreen(
                 title = "ভর্তি ও প্রথম মাসের বেতন রসিদ",
                 subtitle = "রসিদ নং: ${receipt.receiptNo} • তারিখ: ${SchoolDateUtil.todayBnSlash()}",
                 filePrefix = "Admission_Receipt_${receipt.receiptNo}",
-                badge = "PAID",
+                badge = if (student.status == "অনলাইন আবেদন") "PENDING" else "PAID",
                 lines = listOf(
                     "শিক্ষার্থী" to "${student.nameBn} (${student.id})",
+                    "রেজিঃ ও আবেদন নং" to "${student.registrationNo} • ${student.abedonNumber}",
                     "শ্রেণি ও রোল" to "${student.className} (${student.section}) • রোল ${student.roll.toBn()}",
                     "ভর্তি ফি" to "৳ ${receipt.paidAmount.toBn()}",
                     "আদায়কারী" to receipt.receiverName
@@ -806,8 +1051,8 @@ fun AdmissionWizardScreen(
                         color = StatusPresentGreen
                     )
                     Text("শিক্ষার্থী: ${student.nameBn}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("আইডি: ${student.id} • রসিদ: ${receipt.receiptNo}", style = MaterialTheme.typography.titleSmall, color = EmeraldPrimary)
-                    Text("রোল: ${student.roll.toBn()} • ${student.className} (${student.section})", style = MaterialTheme.typography.bodyMedium)
+                    Text("আইডি: ${student.id} • রেজিঃ ${student.registrationNo}", style = MaterialTheme.typography.titleSmall, color = EmeraldPrimary)
+                    Text("আবেদন নং: ${student.abedonNumber} (PIN: ${student.abedonPin}) • রসিদ: ${receipt.receiptNo}", style = MaterialTheme.typography.bodySmall)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { onOpenStudentProfile(student.id) }, modifier = Modifier.weight(1f)) { Text("প্রোফাইল") }
                         OutlinedButton(onClick = { showIdCardPreview = true }, modifier = Modifier.weight(1f)) { Text("আইডি কার্ড") }
@@ -817,6 +1062,21 @@ fun AdmissionWizardScreen(
                         onPdfDownload = { onExportPdf(receiptDoc) },
                         onPrint = { onPrintDoc(receiptDoc) }
                     )
+                    FilledTonalButton(
+                        onClick = {
+                            createdResult = null
+                            step = 1
+                            studentName = ""
+                            rollText = (state.students.size + 2).toString()
+                            pickedPhotoPath = null
+                            birthCertPhotoPath = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("আরেকজন নতুন ভর্তি করুন")
+                    }
                 }
             }
             if (showIdCardPreview) {
@@ -832,15 +1092,126 @@ fun AdmissionWizardScreen(
             return
         }
 
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        var expressMode by remember { mutableStateOf(false) }
+        var lookupAbedon by remember { mutableStateOf("") }
+        var lookupPin by remember { mutableStateOf("") }
+
         SegmentedPillBar(
             options = listOf("অফিস / অফলাইন ভর্তি", "অনলাইন আবেদন ও অনুমোদন"),
             selectedIndex = admissionMode,
             onSelect = { admissionMode = it }
         )
 
+        val classShiftCount = state.students.count {
+            it.className == selectedClass && it.section == selectedSection && it.shift == selectedShift && it.status != "প্রত্যাখ্যাত"
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = EmeraldPrimaryContainer.copy(alpha = 0.6f),
+            border = BorderStroke(0.8.dp, EmeraldPrimary.copy(alpha = 0.35f))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("নিবন্ধনের সারসংক্ষেপ (${state.schoolProfile.academicYear})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = OnEmeraldPrimaryContainer)
+                    Text("$selectedClass-$selectedSection-$selectedShift", style = MaterialTheme.typography.bodySmall, color = EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                }
+                Text("মোট ${classShiftCount.toBn()} জন", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+            }
+        }
+
         if (admissionMode == 1) {
+            val publicAdmissionUrl = "schoolmanage://admission?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}"
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("অনলাইন ভর্তি আবেদন লিংক (আগত আবেদন এখানে জমা হবে)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(publicAdmissionUrl, style = MaterialTheme.typography.labelSmall, color = EmeraldPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(publicAdmissionUrl))
+                                onShowMessage("অনলাইন ভর্তি লিংক কপি হয়েছে")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("লিংক কপি") }
+                        Button(
+                            onClick = {
+                                SchoolIntentActions.openWhatsApp(context, null, "${state.schoolProfile.nameBn} অনলাইন ভর্তি আবেদন লিংক: $publicAdmissionUrl")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("WhatsApp শেয়ার") }
+                    }
+                }
+            }
+
+            // Abedon Number + PIN status check
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("আবেদন নম্বর ও PIN দিয়ে স্ট্যাটাস যাচাই", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = lookupAbedon,
+                            onValueChange = { lookupAbedon = it },
+                            label = { Text("আবেদন নং (ADM-...)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.4f)
+                        )
+                        OutlinedTextField(
+                            value = lookupPin,
+                            onValueChange = { lookupPin = it.filter(Char::isDigit).take(6) },
+                            label = { Text("PIN") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+                    if (lookupAbedon.isNotBlank() && lookupPin.length >= 4) {
+                        val matchedApp = state.students.find {
+                            it.abedonNumber.equals(lookupAbedon.trim(), ignoreCase = true) && it.abedonPin == lookupPin.trim()
+                        }
+                        Surface(
+                            color = if (matchedApp != null) StatusPresentBg else StatusAbsentBg,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (matchedApp != null) {
+                                    "${matchedApp.nameBn} (${matchedApp.className}) — অবস্থা: ${matchedApp.status} • আইডি: ${matchedApp.id}"
+                                } else {
+                                    "সঠিক আবেদন নম্বর ও ৬-ডিজিট PIN দিন"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (matchedApp != null) StatusPresentGreen else StatusAbsentRed,
+                                modifier = Modifier.fillMaxWidth().padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             val pendingApps = state.students.filter { it.status == "অনলাইন আবেদন" }
-            if (pendingApps.isNotEmpty()) {
+            if (pendingApps.isEmpty()) {
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Text(
+                        "কোনো অপেক্ষমাণ অনলাইন আবেদন নেই",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().padding(14.dp)
+                    )
+                }
+            } else {
                 SectionHeader(title = "অপেক্ষমাণ অনলাইন আবেদন (${pendingApps.size.toBn()} জন)")
                 pendingApps.forEach { appStudent ->
                     Surface(
@@ -848,18 +1219,110 @@ fun AdmissionWizardScreen(
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(0.8.dp, AcademicAmber)
                     ) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${appStudent.nameBn} (${appStudent.id})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("${appStudent.className} • ${appStudent.guardianMobile}", style = MaterialTheme.typography.bodySmall)
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${appStudent.nameBn} (${appStudent.abedonNumber.ifBlank { appStudent.id }})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("${appStudent.className} (${appStudent.section}) • মোবাইল: ${appStudent.guardianMobile}", style = MaterialTheme.typography.bodySmall)
+                                    Text("PIN: ${appStudent.abedonPin} • জন্ম নিবন্ধন: ${appStudent.birthRegNo.ifBlank { "—" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                            Button(onClick = { onApproveOnlineApplication(appStudent.id) }, shape = RoundedCornerShape(12.dp)) {
-                                Text("অনুমোদন করুন")
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onApproveOnlineApplication(appStudent.id) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("অনুমোদন করুন")
+                                }
+                                OutlinedButton(
+                                    onClick = { onRejectOnlineApplication(appStudent.id) },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusAbsentRed),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("প্রত্যাখ্যান")
+                                }
                             }
                         }
                     }
                 }
             }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("১-মিনিট দ্রুত মোড (মাত্র ৩ তথ্য)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("নাম, রোল ও ১১-ডিজিট মোবাইল দিয়েই তাৎক্ষণিক ভর্তি", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = expressMode, onCheckedChange = { expressMode = it })
+                }
+            }
+        }
+
+        if (admissionMode == 0 && expressMode) {
+            val admFeeExpress = state.admissionFeePerClass[selectedClass] ?: state.classConfigs[selectedClass]?.admissionFee ?: 2500
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("১-মিনিটে দ্রুত ভর্তি — $selectedClass ($selectedSection • $selectedShift)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        activeClasses.forEach { cls -> FilterChip(selected = selectedClass == cls, onClick = { selectedClass = cls }, label = { Text(cls) }) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (state.classConfigs[selectedClass]?.sections ?: listOf("ক", "খ", "গ")).forEach { sec ->
+                            FilterChip(selected = selectedSection == sec, onClick = { selectedSection = sec }, label = { Text("$sec শাখা") })
+                        }
+                    }
+                    OutlinedTextField(value = studentName, onValueChange = { studentName = it }, label = { Text("১. শিক্ষার্থীর নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = rollText, onValueChange = { rollText = it.filter(Char::isDigit) }, label = { Text("২. রোল নম্বর *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = guardianMobile, onValueChange = { guardianMobile = it }, label = { Text("৩. অভিভাবকের ১১ ডিজিট মোবাইল *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("অটো ভর্তি ফি: ৳${admFeeExpress.toBn()} (বাকি তথ্য পরে প্রোফাইল থেকে যোগ করা যাবে)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(
+                        onClick = {
+                            when {
+                                studentName.isBlank() -> onShowMessage("শিক্ষার্থীর নাম লিখুন")
+                                rollText.isBlank() -> onShowMessage("রোল নম্বর লিখুন")
+                                guardianMobile.filter(Char::isDigit).length < 11 -> onShowMessage("সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন")
+                                else -> {
+                                    createdResult = onSubmitAdmission(
+                                        selectedClass, selectedSection, selectedShift,
+                                        studentName, rollText.toIntOrNull() ?: 1, dob, gender, bloodGroup, address, birthRegNo, birthRegPin,
+                                        fatherName, motherName, guardianName, guardianMobile, occupation, relation,
+                                        pickedPhotoPath, birthCertPhotoPath,
+                                        false
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Text("তাৎক্ষণিক ভর্তি ও আইডি তৈরি করুন")
+                    }
+                }
+            }
+            return
+        }
+
+        // Step Progress Bar
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("১-মিনিট দ্রুত ভর্তি ফর্ম", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text("ধাপ ${step.toBn()}/৪", style = MaterialTheme.typography.labelLarge, color = EmeraldPrimary, fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(progress = { step / 4f }, modifier = Modifier.fillMaxWidth())
         }
 
         SegmentedPillBar(
@@ -872,6 +1335,11 @@ fun AdmissionWizardScreen(
             selectedIndex = step - 1,
             onSelect = { idx -> if (idx + 1 <= step) step = idx + 1 }
         )
+
+        val classConfig = state.classConfigs[selectedClass]
+        val sections = classConfig?.sections ?: listOf("ক", "খ", "গ")
+        val capacity = classConfig?.capacity ?: 45
+        val admFee = state.admissionFeePerClass[selectedClass] ?: classConfig?.admissionFee ?: 2500
 
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -887,47 +1355,64 @@ fun AdmissionWizardScreen(
                             activeClasses.forEach { cls -> FilterChip(selected = selectedClass == cls, onClick = { selectedClass = cls }, label = { Text(cls) }) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("ক", "খ", "গ").forEach { sec -> FilterChip(selected = selectedSection == sec, onClick = { selectedSection = sec }, label = { Text("$sec শাখা") }) }
+                            sections.forEach { sec -> FilterChip(selected = selectedSection == sec, onClick = { selectedSection = sec }, label = { Text("$sec শাখা") }) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("প্রভাতি", "দিবা").forEach { sh -> FilterChip(selected = selectedShift == sh, onClick = { selectedShift = sh }, label = { Text(sh) }) }
+                            listOf("প্রভাতি", "দিবা", "দিবারাত্রি").forEach { sh -> FilterChip(selected = selectedShift == sh, onClick = { selectedShift = sh }, label = { Text(sh) }) }
                         }
                         Surface(color = EmeraldPrimaryContainer, shape = RoundedCornerShape(12.dp)) {
-                            Text(
-                                "লাইভ আসন: $selectedClass ($selectedSection) — বর্তমান শিক্ষার্থী ${existingInClass.toBn()} জন (ধারণক্ষমতা ৪০)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OnEmeraldPrimaryContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "লাইভ আসন: $selectedClass ($selectedSection) — বর্তমান ${existingInClass.toBn()} / ধারণক্ষমতা ${capacity.toBn()} জন",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OnEmeraldPrimaryContainer
+                                )
+                                Text(
+                                    "নির্ধারিত ভর্তি ফি: ৳ ${admFee.toBn()} • মাসিক ফি: ৳ ${(state.monthlyFeePerClass[selectedClass] ?: 700).toBn()}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldPrimary
+                                )
+                            }
                         }
                     }
                     2 -> {
-                        Text("ধাপ ২ — শিক্ষার্থীর তথ্য ও ছবি", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("ধাপ ২ — শিক্ষার্থীর তথ্য, ছবি ও জন্ম সনদ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             AvatarImage(
                                 photoPath = pickedPhotoPath,
                                 fallbackResId = R.drawable.img_student_avatar,
                                 contentDescription = "শিক্ষার্থীর ছবি",
-                                size = 60.dp,
-                                shape = RoundedCornerShape(16.dp)
+                                size = 56.dp,
+                                shape = RoundedCornerShape(14.dp)
                             )
                             OutlinedButton(
                                 onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (pickedPhotoPath == null) "গ্যালারি থেকে ছবি দিন" else "ছবি পরিবর্তন করুন")
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (pickedPhotoPath == null) "ছবি" else "ছবি যুক্ত")
+                            }
+                            OutlinedButton(
+                                onClick = { birthCertPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (birthCertPhotoPath == null) "জন্ম সনদ" else "সনদ যুক্ত")
                             }
                         }
-                        OutlinedTextField(value = studentName, onValueChange = { studentName = it }, label = { Text("শিক্ষার্থীর পূর্ণ নাম") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = studentName, onValueChange = { studentName = it }, label = { Text("শিক্ষার্থীর পূর্ণ নাম *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = rollText, onValueChange = { rollText = it }, label = { Text("রোল নং") }, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = dob, onValueChange = { dob = it }, label = { Text("জন্ম তারিখ") }, modifier = Modifier.weight(1.4f))
+                            OutlinedTextField(value = rollText, onValueChange = { rollText = it.filter(Char::isDigit) }, label = { Text("রোল নং *") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = dob, onValueChange = { dob = it }, label = { Text("জন্ম তারিখ") }, singleLine = true, modifier = Modifier.weight(1.4f))
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("ছেলে", "মেয়ে").forEach { g -> FilterChip(selected = gender == g, onClick = { gender = g }, label = { Text(g) }) }
-                            listOf("A+", "B+", "O+", "AB+").forEach { bg -> FilterChip(selected = bloodGroup == bg, onClick = { bloodGroup = bg }, label = { Text(bg) }) }
+                            listOf("A+", "B+", "O+", "AB+", "O-").forEach { bg -> FilterChip(selected = bloodGroup == bg, onClick = { bloodGroup = bg }, label = { Text(bg) }) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = birthRegNo, onValueChange = { birthRegNo = it }, label = { Text("জন্ম নিবন্ধন নম্বর") }, modifier = Modifier.weight(1.6f))
@@ -937,10 +1422,10 @@ fun AdmissionWizardScreen(
                     }
                     3 -> {
                         Text("ধাপ ৩ — অভিভাবকের তথ্য", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = fatherName, onValueChange = { fatherName = it }, label = { Text("পিতার নাম") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = motherName, onValueChange = { motherName = it }, label = { Text("মাতার নাম") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = guardianName, onValueChange = { guardianName = it }, label = { Text("অভিভাবকের নাম") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = guardianMobile, onValueChange = { guardianMobile = it }, label = { Text("অভিভাবকের মোবাইল") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = fatherName, onValueChange = { fatherName = it }, label = { Text("পিতার নাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = motherName, onValueChange = { motherName = it }, label = { Text("মাতার নাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = guardianName, onValueChange = { guardianName = it }, label = { Text("অভিভাবকের নাম") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = guardianMobile, onValueChange = { guardianMobile = it }, label = { Text("অভিভাবকের ১১ ডিজিট মোবাইল *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = occupation, onValueChange = { occupation = it }, label = { Text("পেশা") }, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = relation, onValueChange = { relation = it }, label = { Text("সম্পর্ক") }, modifier = Modifier.weight(1f))
@@ -955,9 +1440,15 @@ fun AdmissionWizardScreen(
                                 "শিক্ষার্থী" to studentName.ifBlank { "নতুন শিক্ষার্থী" },
                                 "রোল ও জন্ম তারিখ" to "$rollText • $dob",
                                 "জন্ম নিবন্ধন ও PIN" to "$birthRegNo • PIN $birthRegPin",
-                                "অভিভাবকের মোবাইল" to guardianMobile
+                                "অভিভাবকের মোবাইল" to guardianMobile,
+                                "ভর্তি ফি" to "৳ ${admFee.toBn()}"
                             )
                         )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = { step = 1 }, modifier = Modifier.weight(1f)) { Text("শ্রেণি সম্পাদনা") }
+                            TextButton(onClick = { step = 2 }, modifier = Modifier.weight(1f)) { Text("শিক্ষার্থী সম্পাদনা") }
+                            TextButton(onClick = { step = 3 }, modifier = Modifier.weight(1f)) { Text("অভিভাবক সম্পাদনা") }
+                        }
                     }
                 }
 
@@ -967,14 +1458,20 @@ fun AdmissionWizardScreen(
                     }
                     Button(
                         onClick = {
-                            if (step < 4) step++ else {
-                                createdResult = onSubmitAdmission(
-                                    selectedClass, selectedSection, selectedShift,
-                                    studentName, rollText.toIntOrNull() ?: 10, dob, gender, bloodGroup, address, birthRegNo, birthRegPin,
-                                    fatherName, motherName, guardianName, guardianMobile, occupation, relation,
-                                    pickedPhotoPath,
-                                    admissionMode == 1
-                                )
+                            when {
+                                step == 2 && studentName.isBlank() -> onShowMessage("শিক্ষার্থীর নাম লিখুন")
+                                step == 2 && rollText.isBlank() -> onShowMessage("রোল নম্বর লিখুন")
+                                step == 3 && guardianMobile.filter(Char::isDigit).length < 11 -> onShowMessage("সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন")
+                                step < 4 -> step++
+                                else -> {
+                                    createdResult = onSubmitAdmission(
+                                        selectedClass, selectedSection, selectedShift,
+                                        studentName, rollText.toIntOrNull() ?: 10, dob, gender, bloodGroup, address, birthRegNo, birthRegPin,
+                                        fatherName, motherName, guardianName, guardianMobile, occupation, relation,
+                                        pickedPhotoPath, birthCertPhotoPath,
+                                        admissionMode == 1
+                                    )
+                                }
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
