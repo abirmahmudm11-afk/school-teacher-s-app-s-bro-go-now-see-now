@@ -126,6 +126,7 @@ class SchoolRepository(
 
         userDao.upsertUsers(
             listOf(
+                UserEntity("USR-ABIR-116", schoolId, "আবির মাহমুদ", "প্রতিষ্ঠাতা ও সুপার অ্যাডমিন", "", "abirmahmudm116@gmail.com", RoleManager.ROLE_SUPER_ADMIN, true, "সকল শ্রেণি", ""),
                 UserEntity("USR-ABIR", schoolId, "আবির মাহমুদ", "প্রতিষ্ঠাতা ও সুপার অ্যাডমিন", "", "abirmahmudm11@gmail.com", RoleManager.ROLE_SUPER_ADMIN, true, "সকল শ্রেণি", ""),
                 UserEntity("USR-ASTRAX", schoolId, "সুপার অ্যাডমিন", "সিস্টেম অ্যাডমিনিস্ট্রেটর", "", "astrax27020@gmail.com", RoleManager.ROLE_SUPER_ADMIN, true, "সকল শ্রেণি", ""),
                 UserEntity("USR-JAHID", schoolId, "মোঃ জাহিদুল ইসলাম", "সহকারী শিক্ষক", "", "jahidul08c@gmail.com", RoleManager.ROLE_TEACHER, true, "সকল শ্রেণি", "")
@@ -395,6 +396,24 @@ class SchoolRepository(
     suspend fun syncAllPending() {
         studentDao.markAllStudentsSynced()
         syncQueueDao.markAllSynced()
+    }
+
+    suspend fun restoreBackup(backup: com.example.util.SchoolBackupData) {
+        updateSchool(backup.schoolProfile)
+        if (backup.staffUsers.isNotEmpty()) userDao.upsertUsers(backup.staffUsers)
+        if (backup.students.isNotEmpty()) studentDao.upsertStudents(backup.students.map { it.toEntity("SCH-DHAKA-108421") })
+        if (backup.teachers.isNotEmpty()) teacherDao.upsertTeachers(backup.teachers.map { it.toEntity() })
+        if (backup.routineSlots.isNotEmpty()) routineDao.upsertSlots(backup.routineSlots.map { it.toEntity() })
+        if (backup.exams.isNotEmpty()) examDao.upsertExams(backup.exams.mapIndexed { idx, ex -> ex.toEntity(System.currentTimeMillis() - idx * 1000L) })
+        if (backup.receipts.isNotEmpty()) feeReceiptDao.insertReceipts(backup.receipts.mapIndexed { idx, r -> r.toEntity(System.currentTimeMillis() - idx * 1000L) })
+        if (backup.marks.isNotEmpty()) markEntryDao.upsertMarks(backup.marks.map { it.toEntity() })
+        if (backup.questions.isNotEmpty()) questionDao.upsertQuestions(backup.questions.mapIndexed { idx, q -> q.toEntity(q.sortOrder.takeIf { it > 0 } ?: idx) })
+        if (backup.certificates.isNotEmpty()) certificateDao.insertCertificates(backup.certificates.mapIndexed { idx, c -> c.toEntity(System.currentTimeMillis() - idx * 1000L) })
+        if (backup.notices.isNotEmpty()) noticeDao.insertNotices(backup.notices.mapIndexed { idx, n -> n.toEntity(System.currentTimeMillis() - idx * 1000L) })
+        if (backup.attendanceRecords.isNotEmpty()) attendanceDao.upsertRecords(backup.attendanceRecords)
+        if (backup.settings.isNotEmpty()) {
+            appSettingDao.upsertSettings(backup.settings.map { (k, v) -> AppSettingEntity(k, v) })
+        }
     }
 
     private suspend fun enqueuePending(typeBn: String, detailBn: String) {

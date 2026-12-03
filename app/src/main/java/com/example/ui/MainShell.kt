@@ -415,7 +415,7 @@ private fun ActiveScreenRouter(
             onTogglePublish = { examId -> viewModel.togglePublishResult(examId) },
             onToggleLinkActive = { examId -> viewModel.toggleExamLinkActive(examId) },
             onEditAfterPublish = { viewModel.openSubScreen(SubScreen.MARKS_ENTRY) },
-            onSendResultSms = { tpl, rec, cnt, msg -> viewModel.sendSmsTemplate(tpl, rec, cnt, msg) },
+            onSendResultSms = { tpl, rec, cnt, msg, phones -> viewModel.sendSmsTemplate(tpl, rec, cnt, msg, phones) },
             onDownloadQrPng = { title, url -> viewModel.downloadQrPng(title, url) },
             onPreviewDoc = { viewModel.openDocumentPreview(it) },
             onExportPdf = { viewModel.exportDocumentPdf(it) },
@@ -456,7 +456,7 @@ private fun ActiveScreenRouter(
             onUpdateNotice = { viewModel.updateNotice(it) },
             onToggleNoticePin = { viewModel.toggleNoticePin(it) },
             onDeleteNotice = { viewModel.deleteNotice(it) },
-            onSendSms = { tpl, rec, cnt, msg -> viewModel.sendSmsTemplate(tpl, rec, cnt, msg) }
+            onSendSms = { tpl, rec, cnt, msg, phones -> viewModel.sendSmsTemplate(tpl, rec, cnt, msg, phones) }
         )
 
         SubScreen.REPORTS_HUB -> ReportsHubScreen(
@@ -479,6 +479,9 @@ private fun ActiveScreenRouter(
             onToggleOffline = { viewModel.toggleOfflineMode() },
             onToggleDarkTheme = { viewModel.toggleDarkTheme() },
             onSetThemeMode = { viewModel.setThemeMode(it) },
+            onUpdateIntegrations = { smsUrl, resUrl -> viewModel.updateIntegrationSettings(smsUrl, resUrl) },
+            onExportBackup = { uri -> viewModel.exportBackupToUri(uri) },
+            onImportBackup = { uri -> viewModel.importBackupFromUri(uri) },
             onSyncAll = { viewModel.syncAllNow() }
         )
 
@@ -494,7 +497,15 @@ private fun ActiveScreenRouter(
             onToggleOffline = { viewModel.toggleOfflineMode() },
             onToggleDarkTheme = { viewModel.toggleDarkTheme() },
             onSetThemeMode = { viewModel.setThemeMode(it) },
+            onUpdateIntegrations = { _, _ -> },
+            onExportBackup = {},
+            onImportBackup = {},
             onSyncAll = { viewModel.syncAllNow() }
+        )
+
+        SubScreen.ABOUT -> AboutScreen(
+            state = state,
+            onBack = { viewModel.closeSubScreen() }
         )
 
         SubScreen.NONE -> {
@@ -526,7 +537,9 @@ private fun ActiveScreenRouter(
                     onSetStudentAttendance = { id, st -> viewModel.setStudentAttendance(id, st) },
                     onMarkAll = { ids, st -> viewModel.markAllAttendance(ids, st) },
                     onSaveAttendance = { viewModel.saveAttendanceWithMessage() },
-                    onSendAbsentSms = { cnt -> viewModel.sendSmsTemplate("অনুপস্থিতি সতর্কতা", "আজকের অনুপস্থিত শিক্ষার্থী", cnt) },
+                    onSendAbsentSms = { cnt, msg, phones ->
+                        viewModel.sendSmsTemplate("অনুপস্থিতি সতর্কতা", "আজকের অনুপস্থিত শিক্ষার্থী", cnt, msg, phones)
+                    },
                     onUpdateTeacherAttendance = { id, st -> viewModel.updateTeacherAttendance(id, st) },
                     onMarkTeacherCheckOut = { id -> viewModel.markTeacherCheckOut(id) }
                 )
@@ -540,7 +553,9 @@ private fun ActiveScreenRouter(
                     onExportPdf = { viewModel.exportDocumentPdf(it) },
                     onPrintDoc = { viewModel.printDocumentReal(it) },
                     onUpdateClassFees = { cls, monthly, adm, ex -> viewModel.updateClassFees(cls, monthly, adm, ex) },
-                    onSendBulkDueSms = { cnt, msg -> viewModel.sendSmsTemplate("বকেয়া বেতন তাগাদা", "সকল বকেয়া অভিভাবক", cnt, msg) },
+                    onSendBulkDueSms = { cnt, msg, phones ->
+                        viewModel.sendSmsTemplate("বকেয়া বেতন তাগাদা", "সকল বকেয়া অভিভাবক", cnt, msg, phones)
+                    },
                     onShowMessage = { viewModel.showMessage(it) }
                 )
 

@@ -56,7 +56,7 @@ fun FeeManagementScreen(
     onExportPdf: (DocumentPreviewData) -> Unit,
     onPrintDoc: (DocumentPreviewData) -> Unit,
     onUpdateClassFees: (className: String, monthlyFee: Int, admissionFee: Int, examFee: Int) -> Unit,
-    onSendBulkDueSms: (Int, String) -> Unit,
+    onSendBulkDueSms: (Int, String, List<String>) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -362,10 +362,8 @@ fun FeeManagementScreen(
                                     return@Button
                                 }
                                 val msg = "${state.schoolProfile.nameBn}: আপনার সন্তানের বকেয়া মাসিক বেতন দ্রুত পরিশোধ করার জন্য অনুরোধ করা হলো।"
-                                onSendBulkDueSms(dueStudents.size, msg)
-                                dueStudents.firstOrNull()?.let { first ->
-                                    SchoolIntentActions.sendSmsApp(context, first.guardianMobile, msg)
-                                }
+                                val phones = dueStudents.map { it.guardianMobile }.filter { it.isNotBlank() }
+                                onSendBulkDueSms(dueStudents.size, msg, phones)
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)

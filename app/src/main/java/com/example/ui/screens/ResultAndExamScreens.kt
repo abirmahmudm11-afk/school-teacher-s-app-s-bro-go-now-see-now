@@ -247,7 +247,7 @@ fun ResultPublicationScreen(
     onTogglePublish: (examId: String?) -> Unit,
     onToggleLinkActive: (examId: String) -> Unit,
     onEditAfterPublish: () -> Unit,
-    onSendResultSms: (String, String, Int, String) -> Unit,
+    onSendResultSms: (String, String, Int, String, List<String>) -> Unit,
     onDownloadQrPng: (String, String) -> Unit,
     onPreviewDoc: (DocumentPreviewData) -> Unit,
     onExportPdf: (DocumentPreviewData) -> Unit,
@@ -270,9 +270,15 @@ fun ResultPublicationScreen(
     val selectedExamName = activeExam?.examName ?: "কোনো পরীক্ষা তৈরি হয়নি"
     val isExamPublished = activeExam?.isPublished ?: state.isResultPublished
     val isLinkActive = activeExam?.linkActive ?: true
+    val basePortalUrl = state.publicResultBaseUrl.trim().trimEnd('/')
+    val defaultPortalLink = if (basePortalUrl.startsWith("http://") || basePortalUrl.startsWith("https://")) {
+        "$basePortalUrl?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}&exam=${activeExam?.id ?: "EXAM"}"
+    } else {
+        "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}&exam=${activeExam?.id ?: "EXAM"}"
+    }
     val resultShareUrl = generatedLinkOverride
         ?: activeExam?.resultLink?.ifBlank { null }
-        ?: "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}&exam=${activeExam?.id ?: "EXAM"}"
+        ?: defaultPortalLink
 
     Column(
         modifier = Modifier
@@ -429,7 +435,12 @@ fun ResultPublicationScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilledTonalButton(
                             onClick = {
-                                generatedLinkOverride = "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}&exam=${activeExam?.id ?: "EXAM"}&v=${System.currentTimeMillis() % 999}"
+                                val versionToken = System.currentTimeMillis() % 999
+                                generatedLinkOverride = if (basePortalUrl.startsWith("http://") || basePortalUrl.startsWith("https://")) {
+                                    "$basePortalUrl?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}&exam=${activeExam?.id ?: "EXAM"}&v=$versionToken"
+                                } else {
+                                    "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${state.schoolProfile.academicYear}&exam=${activeExam?.id ?: "EXAM"}&v=$versionToken"
+                                }
                                 onShowMessage("নতুন রেজাল্ট লিংক তৈরি হয়েছে")
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -483,10 +494,8 @@ fun ResultPublicationScreen(
                             onClick = {
                                 val targetStudents = state.students.filter { selectedClass == "সকল শ্রেণি" || it.className == selectedClass }
                                 val msg = "${state.schoolProfile.nameBn}: $selectedExamName-এর ফলাফল প্রকাশিত হয়েছে। আপনার সন্তানের ফলাফল দেখুন: $resultShareUrl"
-                                onSendResultSms("ফলাফল প্রকাশ ও লিংক", "$selectedClass অভিভাবক", targetStudents.size, msg)
-                                targetStudents.firstOrNull()?.let { s ->
-                                    SchoolIntentActions.sendSmsApp(context, s.guardianMobile, msg)
-                                }
+                                val phones = targetStudents.map { it.guardianMobile }.filter { it.isNotBlank() }
+                                onSendResultSms("ফলাফল প্রকাশ ও লিংক", "$selectedClass অভিভাবক", targetStudents.size, msg, phones)
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
@@ -507,17 +516,27 @@ fun ResultPublicationScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_SUBJECT, "${state.schoolProfile.nameBn} - $selectedExamName ফলাফল")
-                                putExtra(android.content.Intent.EXTRA_TEXT, "${state.schoolProfile.nameBn}: $selectedExamName-এর ফলাফল লিংক ও QR:\n$resultShareUrl")
-                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching {
-                                context.startActivity(android.content.Intent.createChooser(shareIntent, "রেজাল্ট লিংক ও QR শেয়ার করুন").apply {
-                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                })
-                            }
+                            val topMeritLines = state.students
+                                .filter { selectedClass == "সকল শ্রেণি" || it.className == selectedClass }
+                                .mapNotNull { st ->
+                                    val rows = state.marksRows.filter { it.studentId == st.id && it.examName == selectedExamName }
+                                    if (rows.isEmpty()) null else Triple(st, rows, rows.sumOf { it.obtainedMarks })
+                                }
+                                .sortedByDescending { it.third }
+                                .take(3)
+                                .mapIndexed { i, (st, rows, total) ->
+                                    val sum = buildOverallSummary(st, selectedExamName, rows)
+                                    "${(i + 1).toBn()}. ${st.nameBn} (${st.className}) — মোট ${total.toBn()}, GPA ${sum.gpa}"
+                                }
+                            val meritSnippet = if (topMeritLines.isNotEmpty()) {
+                                "\n\nসেরা মেধাতালিকা:\n${topMeritLines.joinToString("\n")}"
+                            } else ""
+                            SchoolIntentActions.sharePlainText(
+                                context = context,
+                                subject = "${state.schoolProfile.nameBn} - $selectedExamName ফলাফল",
+                                text = "${state.schoolProfile.nameBn}\n$selectedExamName ($selectedClass)-এর ফলাফল প্রকাশিত হয়েছে।\nফলাফল লিংক: $resultShareUrl$meritSnippet",
+                                chooserTitle = "রেজাল্ট লিংক ও সারসংক্ষেপ শেয়ার করুন"
+                            )
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()

@@ -3,7 +3,6 @@ package com.example.auth
 import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SchoolDatabase
@@ -26,7 +25,6 @@ data class AuthGateState(
     val verifiedStaff: UserEntity? = null,
     val isSigningIn: Boolean = false,
     val isVerifyingAccess: Boolean = false,
-    val emailLinkSentTo: String? = null,
     val authError: String? = null,
     val autoSignInAttempted: Boolean = false
 )
@@ -36,12 +34,10 @@ class AuthGateViewModel(application: Application) : AndroidViewModel(application
     private val remoteDataSource = FirebaseSchoolDataSource(application)
     private val verifyMutex = Mutex()
     private var verifiedUid: String? = null
-    private var lastHandledAuthLink: String? = null
 
     private val _authState = MutableStateFlow(
         AuthGateState(
-            firebaseUser = Firebase.auth.currentUser,
-            emailLinkSentTo = FirebaseAuthHelper.getPendingEmail(application)
+            firebaseUser = Firebase.auth.currentUser
         )
     )
     val authState: StateFlow<AuthGateState> = _authState.asStateFlow()
@@ -72,73 +68,13 @@ class AuthGateViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun sendEmailSignInLink(email: String) {
-        if (_authState.value.isSigningIn || _authState.value.isVerifyingAccess) return
-        _authState.update { it.copy(isSigningIn = true, authError = null) }
-        viewModelScope.launch {
-            val result = FirebaseAuthHelper.sendEmailSignInLink(getApplication(), email)
-            result.onSuccess { cleanEmail ->
-                _authState.update {
-                    it.copy(
-                        isSigningIn = false,
-                        emailLinkSentTo = cleanEmail,
-                        authError = null
-                    )
-                }
-            }.onFailure { err ->
-                _authState.update {
-                    it.copy(
-                        isSigningIn = false,
-                        authError = err.localizedMessage ?: "ইমেইল সাইন-ইন লিংক পাঠানো যায়নি"
-                    )
-                }
-            }
-        }
-    }
-
-    fun handleIncomingAuthIntent(intent: Intent?) {
-        val link = intent?.data?.toString() ?: return
-        if (link == lastHandledAuthLink) return
-        if (!Firebase.auth.isSignInWithEmailLink(link)) return
-        lastHandledAuthLink = link
-        verifyPastedEmailLink(_authState.value.emailLinkSentTo.orEmpty(), link)
-    }
-
-    fun verifyPastedEmailLink(email: String, link: String) {
-        if (_authState.value.isSigningIn || _authState.value.isVerifyingAccess) return
-        val cleanLink = link.trim()
-        if (cleanLink.isBlank()) {
-            _authState.update { it.copy(authError = "ইমেইলে প্রাপ্ত সাইন-ইন লিংকটি দিন") }
-            return
-        }
-        _authState.update { it.copy(isSigningIn = true, authError = null) }
-        viewModelScope.launch {
-            val result = FirebaseAuthHelper.completeEmailLinkSignIn(
-                context = getApplication(),
-                link = cleanLink,
-                fallbackEmail = email.ifBlank { _authState.value.emailLinkSentTo }
-            )
-            result.onSuccess { user ->
-                _authState.update { it.copy(isSigningIn = false, emailLinkSentTo = null) }
-                verifySignedInUser(user)
-            }.onFailure { err ->
-                _authState.update {
-                    it.copy(
-                        isSigningIn = false,
-                        authError = err.localizedMessage ?: "ইমেইল লিংক যাচাই করা যায়নি"
-                    )
-                }
-            }
-        }
-    }
-
     fun signInWithGoogle(activity: Activity) {
         if (_authState.value.isSigningIn || _authState.value.isVerifyingAccess) return
         _authState.update { it.copy(isSigningIn = true, authError = null) }
         viewModelScope.launch {
             val result = FirebaseAuthHelper.onGoogleSignInClicked(activity)
             result.onSuccess { user ->
-                _authState.update { it.copy(isSigningIn = false, emailLinkSentTo = null) }
+                _authState.update { it.copy(isSigningIn = false) }
                 verifySignedInUser(user)
             }.onFailure { err ->
                 val message = if (err is SignInCancelledException) null else (err.localizedMessage ?: "Google লগইন ব্যর্থ হয়েছে")
@@ -167,7 +103,6 @@ class AuthGateViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         verifiedStaff = staffUser,
                         isVerifyingAccess = false,
-                        emailLinkSentTo = null,
                         authError = null
                     )
                 }
@@ -192,11 +127,6 @@ class AuthGateViewModel(application: Application) : AndroidViewModel(application
         _authState.update { it.copy(authError = null) }
     }
 
-    fun resetEmailLink() {
-        FirebaseAuthHelper.clearPendingEmail(getApplication())
-        _authState.update { it.copy(emailLinkSentTo = null, authError = null) }
-    }
-
     fun signOut(context: Context, onBeforeSignOut: () -> Unit = {}) {
         viewModelScope.launch {
             verifiedUid = null
@@ -206,8 +136,7 @@ class AuthGateViewModel(application: Application) : AndroidViewModel(application
                     firebaseUser = null,
                     verifiedStaff = null,
                     isSigningIn = false,
-                    isVerifyingAccess = false,
-                    emailLinkSentTo = null
+                    isVerifyingAccess = false
                 )
             }
         }

@@ -55,7 +55,6 @@ import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.HowToReg
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.PersonAddAlt1
 import androidx.compose.material.icons.outlined.Quiz
@@ -63,12 +62,10 @@ import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,12 +74,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -126,18 +121,12 @@ fun AuthRoleScreen(
     authState: AuthGateState,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
-    onSendEmailLink: (String) -> Unit,
-    onVerifyEmailLink: (email: String, link: String) -> Unit,
-    onResetEmailLink: () -> Unit,
     onGoogleSignInClick: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val school = state.schoolProfile
-    var emailInput by rememberSaveable(authState.emailLinkSentTo) {
-        mutableStateOf(authState.emailLinkSentTo.orEmpty())
-    }
-    var pastedLinkInput by rememberSaveable { mutableStateOf("") }
+    var emailInput by rememberSaveable { mutableStateOf("") }
     var selectedRoleTab by rememberSaveable { mutableIntStateOf(0) }
     val isBusy = authState.isSigningIn || authState.isVerifyingAccess
 
@@ -186,17 +175,9 @@ fun AuthRoleScreen(
                         authState = authState,
                         emailInput = emailInput,
                         onEmailChange = { emailInput = it },
-                        pastedLinkInput = pastedLinkInput,
-                        onPastedLinkChange = { pastedLinkInput = it },
                         selectedRoleTab = selectedRoleTab,
                         onSelectRoleTab = { selectedRoleTab = it },
                         isBusy = isBusy,
-                        onSendEmailLink = onSendEmailLink,
-                        onVerifyEmailLink = onVerifyEmailLink,
-                        onResetEmailLink = {
-                            pastedLinkInput = ""
-                            onResetEmailLink()
-                        },
                         onGoogleSignInClick = onGoogleSignInClick,
                         onDismissError = onDismissError,
                         modifier = Modifier.widthIn(max = 500.dp)
@@ -245,17 +226,9 @@ fun AuthRoleScreen(
                                 authState = authState,
                                 emailInput = emailInput,
                                 onEmailChange = { emailInput = it },
-                                pastedLinkInput = pastedLinkInput,
-                                onPastedLinkChange = { pastedLinkInput = it },
                                 selectedRoleTab = selectedRoleTab,
                                 onSelectRoleTab = { selectedRoleTab = it },
                                 isBusy = isBusy,
-                                onSendEmailLink = onSendEmailLink,
-                                onVerifyEmailLink = onVerifyEmailLink,
-                                onResetEmailLink = {
-                                    pastedLinkInput = ""
-                                    onResetEmailLink()
-                                },
                                 onGoogleSignInClick = onGoogleSignInClick,
                                 onDismissError = onDismissError,
                                 modifier = Modifier.widthIn(max = 540.dp)
@@ -539,14 +512,9 @@ private fun AuthEntranceContent(
     authState: AuthGateState,
     emailInput: String,
     onEmailChange: (String) -> Unit,
-    pastedLinkInput: String,
-    onPastedLinkChange: (String) -> Unit,
     selectedRoleTab: Int,
     onSelectRoleTab: (Int) -> Unit,
     isBusy: Boolean,
-    onSendEmailLink: (String) -> Unit,
-    onVerifyEmailLink: (email: String, link: String) -> Unit,
-    onResetEmailLink: () -> Unit,
     onGoogleSignInClick: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -561,7 +529,11 @@ private fun AuthEntranceContent(
         if (cleanMail.isBlank()) null
         else state.cachedUsers.find { it.email.equals(cleanMail, ignoreCase = true) }
     }
-    val isBootstrapAdmin = cleanMail in setOf("abirmahmudm11@gmail.com", "astrax27020@gmail.com")
+    val isBootstrapAdmin = cleanMail in setOf(
+        "abirmahmudm116@gmail.com",
+        "abirmahmudm11@gmail.com",
+        "astrax27020@gmail.com"
+    )
     val isBootstrapTeacher = cleanMail == "jahidul08c@gmail.com"
     val isKnownActive = (matchedStaff != null && matchedStaff.isActive) || isBootstrapAdmin || isBootstrapTeacher
     val isKnownInactive = matchedStaff != null && !matchedStaff.isActive
@@ -706,11 +678,11 @@ private fun AuthEntranceContent(
                         }
                     }
 
-                    // Email Input
+                    // Email Allowlist Pre-Check Input (placed at top of sign-in form)
                     OutlinedTextField(
                         value = emailInput,
                         onValueChange = onEmailChange,
-                        label = { Text("ইমেইল ঠিকানা (অ্যাডমিন / শিক্ষক / শিক্ষার্থী)") },
+                        label = { Text("জিমেইল অনুমতি যাচাই করুন") },
                         placeholder = { Text("name@gmail.com") },
                         leadingIcon = {
                             Icon(
@@ -744,12 +716,7 @@ private fun AuthEntranceContent(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = {
-                                focusManager.clearFocus()
-                                if (isEmailSyntaxValid && !isBusy && !isKnownInactive) {
-                                    onSendEmailLink(emailInput)
-                                }
-                            }
+                            onDone = { focusManager.clearFocus() }
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -799,148 +766,11 @@ private fun AuthEntranceContent(
                                 ) {
                                     Icon(Icons.Rounded.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                     Text(
-                                        text = "অনুমোদিত: $roleLabel",
+                                        text = "অনুমোদিত: $roleLabel — নিচের Google বাটনে ট্যাপ করুন",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                }
-                            }
-                        }
-                    }
-
-                    // Primary Email Link Button
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            onSendEmailLink(emailInput)
-                        },
-                        enabled = !isBusy && isEmailSyntaxValid && !isKnownInactive,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("email_sign_in_button")
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.auth_google_signing_in),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.MarkEmailUnread,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.auth_email_signin_cta),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    // Email Link Verification Drawer
-                    AnimatedVisibility(
-                        visible = authState.emailLinkSentTo != null,
-                        enter = fadeIn() + expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        authState.emailLinkSentTo?.let { targetEmail ->
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = targetEmail,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = onResetEmailLink,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Text("পরিবর্তন", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-
-                                    Text(
-                                        text = "ইমেইলের সাইন-ইন লিংকে ট্যাপ করলে অ্যাপে সরাসরি প্রবেশ করবে। প্রয়োজনে লিংক কপি করে নিচে পেস্ট করুন:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-
-                                    OutlinedTextField(
-                                        value = pastedLinkInput,
-                                        onValueChange = onPastedLinkChange,
-                                        label = { Text("প্রাপ্ত সাইন-ইন লিংক পেস্ট করুন") },
-                                        leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("email_link_paste_input")
-                                    )
-
-                                    OutlinedButton(
-                                        onClick = { onVerifyEmailLink(emailInput, pastedLinkInput) },
-                                        enabled = !isBusy && pastedLinkInput.isNotBlank(),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("verify_email_link_button")
-                                    ) {
-                                        Text(
-                                            text = "লিংক যাচাই করে প্রবেশ করুন",
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -957,7 +787,7 @@ private fun AuthEntranceContent(
                             color = MaterialTheme.colorScheme.outlineVariant
                         )
                         Text(
-                            text = "অথবা",
+                            text = "অথবা Google দিয়ে সাইন-ইন",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -967,79 +797,80 @@ private fun AuthEntranceContent(
                         )
                     }
 
-                    // Google Sign-In Button Directly Below
-                    OutlinedButton(
-                        onClick = onGoogleSignInClick,
+                    // Primary Google Sign-In Button (positioned lower in thumb-reach zone)
+                    Button(
+                        onClick = {
+                            focusManager.clearFocus()
+                            onGoogleSignInClick()
+                        },
                         enabled = !isBusy,
                         shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            contentColor = MaterialTheme.colorScheme.onSurface
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp)
                             .testTag("google_sign_in_button")
                     ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    text = stringResource(R.string.auth_google_signing_in),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = stringResource(R.string.auth_google_signing_in),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White,
+                                        modifier = Modifier.size(34.dp)
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.White,
-                                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                GoogleBrandMonogram(modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                            Text(
-                                                text = stringResource(R.string.auth_google_signin_cta),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "এক ট্যাপেই অনুমোদিত জিমেইল যাচাই",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            GoogleBrandMonogram(modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.auth_google_signin_cta),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "এক ট্যাপেই অনুমোদিত জিমেইল যাচাই",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                        )
+                                    }
                                 }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
             }
+        }
 
         // 3. Interactive RBAC Role & Module Explorer (Admin, Teacher, Student)
         RoleCapabilityExplorerCard(

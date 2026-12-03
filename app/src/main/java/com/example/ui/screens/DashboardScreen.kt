@@ -129,6 +129,23 @@ private fun ExecutiveDashboardContent(
         )
     }
 
+    val hasSchoolInfo = state.schoolProfile.eiin.isNotBlank() && state.schoolProfile.phone.isNotBlank()
+    val hasTeachers = state.teachers.isNotEmpty()
+    val hasStudents = state.students.isNotEmpty()
+    val hasFeesOrClasses = state.enabledClasses.values.any { it } && state.monthlyFeePerClass.isNotEmpty()
+    if (!hasSchoolInfo || !hasTeachers || !hasStudents) {
+        ClientSetupChecklistCard(
+            hasSchoolInfo = hasSchoolInfo,
+            hasTeachers = hasTeachers,
+            hasFeesOrClasses = hasFeesOrClasses,
+            hasStudents = hasStudents,
+            onOpenSettings = { onOpenSubScreen(SubScreen.SETTINGS_PERMISSIONS) },
+            onOpenTeachers = { onOpenSubScreen(SubScreen.TEACHER_MANAGEMENT) },
+            onOpenFees = { onSelectTab(MainTab.FEES) },
+            onOpenAdmission = { onOpenSubScreen(SubScreen.ADMISSION_WIZARD) }
+        )
+    }
+
     // Bento Institutional KPI Grid (Real Live Counts)
     SectionHeader(title = stringResource(R.string.dashboard_summary_title))
     val stats = listOf(
@@ -756,6 +773,100 @@ private fun QuickDockTile(
                 }
             }
             Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ClientSetupChecklistCard(
+    hasSchoolInfo: Boolean,
+    hasTeachers: Boolean,
+    hasFeesOrClasses: Boolean,
+    hasStudents: Boolean,
+    onOpenSettings: () -> Unit,
+    onOpenTeachers: () -> Unit,
+    onOpenFees: () -> Unit,
+    onOpenAdmission: () -> Unit
+) {
+    val completed = listOf(hasSchoolInfo, hasTeachers, hasFeesOrClasses, hasStudents).count { it }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth().testTag("client_setup_checklist_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("নতুন বিদ্যালয় সেটআপ চেকলিস্ট", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("প্রাথমিক ধাপগুলো সম্পন্ন করে পুরো স্কুল চালু করুন", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Surface(shape = RoundedCornerShape(50), color = EmeraldPrimaryContainer) {
+                    Text(
+                        "${completed.toBn()}/৪ সম্পন্ন",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = OnEmeraldPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { completed / 4f },
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+            )
+            ChecklistActionRow("১. প্রতিষ্ঠানের নাম, EIIN, লোগো ও স্টাফ Gmail", hasSchoolInfo, onOpenSettings)
+            ChecklistActionRow("২. শিক্ষক তালিকা ও বিষয় নির্ধারণ", hasTeachers, onOpenTeachers)
+            ChecklistActionRow("৩. শ্রেণিভিত্তিক বেতন ও ফি কাঠামো যাচাই", hasFeesOrClasses, onOpenFees)
+            ChecklistActionRow("৪. প্রথম শিক্ষার্থী ভর্তি ও আইডি তৈরি", hasStudents, onOpenAdmission)
+        }
+    }
+}
+
+@Composable
+private fun ChecklistActionRow(
+    label: String,
+    done: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (done) StatusPresentBg.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (done) StatusPresentGreen else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (done) FontWeight.Medium else FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = if (done) "সম্পন্ন" else "সেট করুন →",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (done) StatusPresentGreen else MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

@@ -25,19 +25,6 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="school-connect-3deaf.firebaseapp.com"
-                    android:pathPrefix="/emailSignIn" />
-                <data
-                    android:scheme="https"
-                    android:host="school-connect-3deaf.firebaseapp.com"
-                    android:pathPrefix="/__/auth/action" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

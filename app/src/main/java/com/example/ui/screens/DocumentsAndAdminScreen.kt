@@ -209,10 +209,9 @@ fun NoticeSmsScreen(
     onUpdateNotice: (NoticeItem) -> Unit,
     onToggleNoticePin: (String) -> Unit,
     onDeleteNotice: (String) -> Unit,
-    onSendSms: (template: String, recipient: String, count: Int, messageBody: String) -> Unit
+    onSendSms: (template: String, recipient: String, count: Int, messageBody: String, targetPhones: List<String>) -> Unit
 ) {
     BackHandler(onBack = onBack)
-    val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
@@ -371,11 +370,11 @@ fun NoticeSmsScreen(
                     }
                     Button(
                         onClick = {
-                            onSendSms("কাস্টম অটো-নাম বার্তা", "$smsTargetType (${targetStudents.size.toBn()} জন)", targetStudents.size, livePreview)
-                            previewStudent?.let { s -> SchoolIntentActions.sendSmsApp(context, s.guardianMobile, livePreview) }
+                            val phones = targetStudents.map { it.guardianMobile }.filter { it.isNotBlank() }
+                            onSendSms("কাস্টম অটো-নাম বার্তা", "$smsTargetType (${targetStudents.size.toBn()} জন)", targetStudents.size, livePreview, phones)
                         },
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("send_custom_sms_button")
                     ) {
                         Icon(Icons.Outlined.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -385,13 +384,20 @@ fun NoticeSmsScreen(
             }
 
             val templates = listOf(
-                Triple("ভর্তি নিশ্চিতকরণ", "নতুন ভর্তি হওয়া অভিভাবক", state.students.size),
-                Triple("বকেয়া বেতন তাগাদা", "বকেয়া তালিকাভুক্ত অভিভাবক", state.students.count { it.totalDue > 0 }),
-                Triple("পরীক্ষার রুটিন প্রকাশ", "সকল শ্রেণির অভিভাবক", state.students.size),
-                Triple("ফলাফল প্রকাশ", "পঞ্চম শ্রেণির অভিভাবক", state.students.count { it.className == "পঞ্চম শ্রেণি" }),
-                Triple("অনুপস্থিতি সতর্কতা", "আজকের অনুপস্থিত শিক্ষার্থী", state.liveAttendanceLogs.count { it.status == AttendanceStatus.ABSENT })
+                Triple("ভর্তি নিশ্চিতকরণ", "নতুন ভর্তি হওয়া অভিভাবক", state.students),
+                Triple("বকেয়া বেতন তাগাদা", "বকেয়া তালিকাভুক্ত অভিভাবক", state.students.filter { it.totalDue > 0 }),
+                Triple("পরীক্ষার রুটিন প্রকাশ", "সকল শ্রেণির অভিভাবক", state.students),
+                Triple("ফলাফল প্রকাশ", "পঞ্চম শ্রেণির অভিভাবক", state.students.filter { it.className == "পঞ্চম শ্রেণি" }),
+                Triple(
+                    "অনুপস্থিতি সতর্কতা",
+                    "আজকের অনুপস্থিত শিক্ষার্থী",
+                    state.liveAttendanceLogs
+                        .filter { it.status == AttendanceStatus.ABSENT }
+                        .mapNotNull { log -> state.students.find { it.id == log.studentId } }
+                )
             )
-            templates.forEach { (tpl, rec, cnt) ->
+            templates.forEach { (tpl, rec, matchedStudents) ->
+                val cnt = matchedStudents.size
                 Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -400,10 +406,8 @@ fun NoticeSmsScreen(
                         }
                         Button(onClick = {
                             val bodyMsg = "${state.schoolProfile.nameBn}: $tpl — $rec"
-                            onSendSms(tpl, rec, cnt, bodyMsg)
-                            state.students.firstOrNull()?.let { s ->
-                                SchoolIntentActions.sendSmsApp(context, s.guardianMobile, bodyMsg)
-                            }
+                            val phones = matchedStudents.map { it.guardianMobile }.filter { it.isNotBlank() }
+                            onSendSms(tpl, rec, cnt, bodyMsg, phones)
                         }, shape = RoundedCornerShape(12.dp)) {
                             Text("পাঠান")
                         }
@@ -728,6 +732,9 @@ fun SettingsAndSyncScreen(
     onToggleOffline: () -> Unit,
     onToggleDarkTheme: () -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit = {},
+    onUpdateIntegrations: (smsGatewayUrl: String, publicResultBaseUrl: String) -> Unit = { _, _ -> },
+    onExportBackup: (Uri) -> Unit = {},
+    onImportBackup: (Uri) -> Unit = {},
     onSyncAll: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -740,6 +747,9 @@ fun SettingsAndSyncScreen(
     var address by remember(state.schoolProfile.addressBn) { mutableStateOf(state.schoolProfile.addressBn) }
     var principal by remember(state.schoolProfile.principalName) { mutableStateOf(state.schoolProfile.principalName) }
 
+    var smsGatewayUrl by remember(state.smsGatewayUrl) { mutableStateOf(state.smsGatewayUrl) }
+    var publicResultBaseUrl by remember(state.publicResultBaseUrl) { mutableStateOf(state.publicResultBaseUrl) }
+
     var staffName by remember { mutableStateOf("") }
     var staffEmail by remember { mutableStateOf("") }
     var staffMobile by remember { mutableStateOf("") }
@@ -747,6 +757,12 @@ fun SettingsAndSyncScreen(
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onUpdateSchoolLogo(uri)
+    }
+    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) onExportBackup(uri)
+    }
+    val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportBackup(uri)
     }
 
     Column(
@@ -877,7 +893,77 @@ fun SettingsAndSyncScreen(
                 }
             }
 
-            SectionHeader(title = "প্রতিষ্ঠান প্যাকেজ, ফ্রি ট্রায়াল ও সহায়তা")
+            SectionHeader(title = "SMS গেটওয়ে ও পাবলিক ফলাফল পোর্টাল")
+            Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "HTTP/HTTPS SMS গেটওয়ে সেট করলে একসাথে সব অভিভাবকের নম্বরে সরাসরি সার্ভার থেকে SMS যাবে; ফাঁকা রাখলে ডিভাইসের SMS অ্যাপ ({number}/{message} ছাড়াই) খুলবে।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = smsGatewayUrl,
+                        onValueChange = { smsGatewayUrl = it },
+                        label = { Text("SMS গেটওয়ে URL (ঐচ্ছিক)") },
+                        placeholder = { Text("https://api.example.com/sms?to={number}&msg={message}") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sms_gateway_url_input")
+                    )
+                    OutlinedTextField(
+                        value = publicResultBaseUrl,
+                        onValueChange = { publicResultBaseUrl = it },
+                        label = { Text("ফলাফল পোর্টাল Base URL (ঐচ্ছিক)") },
+                        placeholder = { Text("https://school-domain.edu.bd/result") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("result_portal_url_input")
+                    )
+                    Button(
+                        onClick = { onUpdateIntegrations(smsGatewayUrl, publicResultBaseUrl) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("save_integrations_button")
+                    ) {
+                        Icon(Icons.Rounded.SettingsEthernet, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("গেটওয়ে ও পোর্টাল লিংক সংরক্ষণ করুন")
+                    }
+                }
+            }
+
+            SectionHeader(title = "সম্পূর্ণ স্কুল ডাটা ব্যাকআপ ও রিস্টোর (JSON)")
+            Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "এক ট্যাপে বিদ্যালয়ের শিক্ষার্থী, শিক্ষক, বেতন রসিদ, হাজিরা, নম্বর, প্রশ্নপত্র ও সেটিংসের পূর্ণ JSON ব্যাকআপ সংরক্ষণ বা রিস্টোর করুন।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val fileName = "school_backup_${System.currentTimeMillis() / 1000}.json"
+                                backupExportLauncher.launch(fileName)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("export_json_backup_button")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("ব্যাকআপ সেভ", maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = { backupImportLauncher.launch(arrayOf("application/json", "*/*")) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("import_json_backup_button")
+                        ) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("রিস্টোর করুন", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            SectionHeader(title = "প্রতিষ্ঠান ব্যবস্থাপনা ও সরাসরি সহায়তা")
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = EmeraldPrimaryContainer),
@@ -885,36 +971,45 @@ fun SettingsAndSyncScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "প্রতিষ্ঠানের ৪টি বড় কাজ, একটিই সফটওয়্যার",
+                        "${schoolName.ifBlank { state.schoolProfile.nameBn }} — পূর্ণাঙ্গ অফিশিয়াল সংস্করণ",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = OnEmeraldPrimaryContainer
                     )
                     Text(
-                        "১) রেজাল্ট (১-ক্লিকে প্রকাশ ও লিংক)  ২) ভর্তি (অনলাইন ও ১ মিনিট)\n৩) বেতন আদায় (হিসাব ও রসিদ)  ৪) প্রশ্নপত্র ও OMR জেনারেটর",
+                        "১) রেজাল্ট ও মার্কশিট প্রকাশ  ২) ডিজিটাল ভর্তি ও শিক্ষার্থী প্রোফাইল\n৩) বেতন আদায় ও রসিদ  ৪) প্রশ্নপত্র ও OMR জেনারেটর  ৫) JSON ব্যাকআপ",
                         style = MaterialTheme.typography.bodySmall,
                         color = OnEmeraldPrimaryContainer
                     )
                     Text(
-                        "সাপোর্ট: স্কুল • মাদ্রাসা • কলেজ • কিন্ডারগার্টেন • কোচিং\n৩০ দিন ফ্রি চালিয়ে দেখুন • সেটআপ ফ্রি • অনলাইন ট্রেনিং • পুরো সফটওয়্যার বাংলায়",
+                        "সাপোর্ট: প্রাইভেট স্কুল • মাদ্রাসা • কিন্ডারগার্টেন • কলেজ • সরাসরি ক্লাউড সিঙ্ক ও অফলাইন ব্যবহারযোগ্য",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = EmeraldPrimary
                     )
                     Button(
                         onClick = {
-                            SchoolIntentActions.openWhatsApp(
-                                context,
-                                phone.ifBlank { state.schoolProfile.phone }.ifBlank { "01700000000" },
-                                "আসসালামু আলাইকুম, ${schoolName.ifBlank { state.schoolProfile.nameBn }} ($institutionType) এর জন্য ৩০ দিন ফ্রি ট্রায়াল, সেটআপ ও অনলাইন ট্রেনিং সম্পর্কে জানতে চাই।"
-                            )
+                            val targetPhone = phone.ifBlank { state.schoolProfile.phone }
+                            if (targetPhone.isBlank()) {
+                                SchoolIntentActions.sharePlainText(
+                                    context = context,
+                                    subject = "${schoolName.ifBlank { state.schoolProfile.nameBn }} সহায়তা",
+                                    text = "${schoolName.ifBlank { state.schoolProfile.nameBn }} ($institutionType) — প্রতিষ্ঠান সেটআপ ও পরিচালনা সহায়তা।"
+                                )
+                            } else {
+                                SchoolIntentActions.openWhatsApp(
+                                    context,
+                                    targetPhone,
+                                    "আসসালামু আলাইকুম, ${schoolName.ifBlank { state.schoolProfile.nameBn }} ($institutionType)-এর বিদ্যালয় ব্যবস্থাপনা পোর্টাল সম্পর্কে যোগাযোগ করছি।"
+                                )
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("WhatsApp এ যোগাযোগ করুন")
+                        Text("প্রতিষ্ঠান অফিস WhatsApp যোগাযোগ")
                     }
                 }
             }

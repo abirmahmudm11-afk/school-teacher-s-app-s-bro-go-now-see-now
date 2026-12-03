@@ -196,11 +196,12 @@ object RoleManager {
                 SubScreen.RESULT_PUBLICATION,
                 SubScreen.NOTICE_SMS,
                 SubScreen.STUDENT_PROFILE,
-                SubScreen.SYNC_QUEUE
+                SubScreen.SYNC_QUEUE,
+                SubScreen.ABOUT
             )
         }
         return when (screen) {
-            SubScreen.NONE, SubScreen.SYNC_QUEUE, SubScreen.NOTICE_SMS, SubScreen.CLASS_ROUTINE -> true
+            SubScreen.NONE, SubScreen.SYNC_QUEUE, SubScreen.NOTICE_SMS, SubScreen.CLASS_ROUTINE, SubScreen.ABOUT -> true
             SubScreen.ADMISSION_WIZARD -> hasPermission(role, RbacPermission.MANAGE_ADMISSIONS, customOverrides)
             SubScreen.STUDENT_PROFILE -> hasPermission(role, RbacPermission.VIEW_ALL_STUDENTS, customOverrides) ||
                 hasPermission(role, RbacPermission.VIEW_ASSIGNED_STUDENTS, customOverrides)

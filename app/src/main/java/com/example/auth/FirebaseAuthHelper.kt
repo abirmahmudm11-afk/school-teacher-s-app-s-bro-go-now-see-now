@@ -15,7 +15,6 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
-import com.google.firebase.auth.ActionCodeSettings
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -35,9 +34,6 @@ class UnauthorizedStaffException(val email: String) :
 
 object FirebaseAuthHelper {
     private const val TAG = "FirebaseAuthHelper"
-    private const val AUTH_PREFS = "auth_prefs"
-    private const val KEY_PENDING_EMAIL = "pending_email_link"
-    private const val EMAIL_LINK_URL = "https://school-connect-3deaf.firebaseapp.com/emailSignIn"
 
     fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -46,76 +42,6 @@ object FirebaseAuthHelper {
         auth.addAuthStateListener(listener)
         trySend(auth.currentUser)
         awaitClose { auth.removeAuthStateListener(listener) }
-    }
-
-    fun getPendingEmail(context: Context): String? {
-        return context.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_PENDING_EMAIL, null)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-    }
-
-    fun clearPendingEmail(context: Context) {
-        savePendingEmail(context, null)
-    }
-
-    private fun savePendingEmail(context: Context, email: String?) {
-        val editor = context.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE).edit()
-        if (email.isNullOrBlank()) {
-            editor.remove(KEY_PENDING_EMAIL)
-        } else {
-            editor.putString(KEY_PENDING_EMAIL, email.trim().lowercase())
-        }
-        editor.apply()
-    }
-
-    suspend fun sendEmailSignInLink(context: Context, email: String): Result<String> {
-        val cleanEmail = email.trim().lowercase()
-        if (cleanEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            return Result.failure(IllegalArgumentException("সঠিক ইমেইল ঠিকানা লিখুন"))
-        }
-        return try {
-            val actionCodeSettings = ActionCodeSettings.newBuilder()
-                .setUrl(EMAIL_LINK_URL)
-                .setHandleCodeInApp(true)
-                .setAndroidPackageName(context.packageName, true, null)
-                .build()
-            Firebase.auth.sendSignInLinkToEmail(cleanEmail, actionCodeSettings).await()
-            savePendingEmail(context, cleanEmail)
-            Result.success(cleanEmail)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to send email sign-in link", e)
-            Result.failure(IllegalStateException("ইমেইল লিংক পাঠানো যায়নি: ${e.localizedMessage ?: "Firebase Console-এ Email link সক্রিয় আছে কি না যাচাই করুন"}"))
-        }
-    }
-
-    suspend fun completeEmailLinkSignIn(
-        context: Context,
-        link: String,
-        fallbackEmail: String? = null
-    ): Result<FirebaseUser> {
-        val cleanLink = link.trim()
-        if (!Firebase.auth.isSignInWithEmailLink(cleanLink)) {
-            return Result.failure(IllegalArgumentException("বৈধ সাইন-ইন লিংক নয়"))
-        }
-        val email = (getPendingEmail(context) ?: fallbackEmail?.trim()?.lowercase())
-            ?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("ইমেইল ঠিকানা পাওয়া যায়নি; অনুগ্রহ করে আবার ইমেইল লিখুন।"))
-        return try {
-            val authResult = Firebase.auth.signInWithEmailLink(email, cleanLink).await()
-            val user = authResult.user
-                ?: return Result.failure(IllegalStateException("ইমেইল সাইন-ইন সম্পন্ন হয়নি"))
-            runCatching { user.getIdToken(true).await() }
-            savePendingEmail(context, null)
-            Result.success(user)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Email link sign-in failed", e)
-            Result.failure(IllegalStateException("ইমেইল লিংক যাচাই ব্যর্থ হয়েছে: ${e.localizedMessage ?: "লিংকটির মেয়াদ শেষ বা অবৈধ"}"))
-        }
     }
 
     suspend fun attemptAutoSignIn(activity: Activity): Result<FirebaseUser?> {
@@ -150,7 +76,7 @@ object FirebaseAuthHelper {
             Log.d(TAG, "No authorized Google credentials available for silent sign-in")
             Result.success(null)
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Auto sign-in cancelled", e)
+            Log.w("Auth", "Auto sign-in cancelled: ${e.message}", e)
             Result.success(null)
         } catch (e: Exception) {
             Log.w(TAG, "Silent auto sign-in skipped", e)
@@ -187,7 +113,7 @@ object FirebaseAuthHelper {
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google sign-in cancelled by user", e)
+            Log.w("Auth", "Google sign-in cancelled or dismissed: ${e.message}", e)
             Result.failure(SignInCancelledException())
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google account available on device", e)
@@ -207,7 +133,6 @@ object FirebaseAuthHelper {
     ) {
         withContext(NonCancellable) {
             runCatching { onBeforeSignOut() }
-            savePendingEmail(context, null)
             runCatching {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
             }.onFailure {

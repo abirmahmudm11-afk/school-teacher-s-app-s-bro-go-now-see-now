@@ -41,7 +41,7 @@ data class SchoolEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["school_id"]), Index(value = ["mobile"], unique = true)]
+    indices = [Index(value = ["school_id"]), Index(value = ["mobile"]), Index(value = ["email"])]
 )
 data class UserEntity(
     @PrimaryKey

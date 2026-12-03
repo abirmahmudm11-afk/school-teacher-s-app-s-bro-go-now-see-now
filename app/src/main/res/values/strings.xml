@@ -114,6 +114,12 @@
     <string name="settings_title">প্রতিষ্ঠান সেটিংস ও অনুমতি</string>
     <string name="teachers_title">শিক্ষক ব্যবস্থাপনা</string>
     <string name="routine_title">শ্রেণি, শাখা ও রুটিন</string>
+    <string name="about_title">অ্যাপ সম্পর্কে</string>
+    <string name="about_subtitle">ভার্সন, গোপনীয়তা নীতি ও সাপোর্ট যোগাযোগ</string>
+    <string name="about_version_label">অ্যাপ ভার্সন</string>
+    <string name="about_privacy_section">গোপনীয়তা ও তথ্য নিরাপত্তা</string>
+    <string name="about_privacy_policy_cta">গোপনীয়তা নীতি (Privacy Policy)</string>
+    <string name="about_support_section">সাপোর্ট ও যোগাযোগ তথ্য</string>
 
     <!-- Common Actions -->
     <string name="btn_preview">প্রিভিউ</string>

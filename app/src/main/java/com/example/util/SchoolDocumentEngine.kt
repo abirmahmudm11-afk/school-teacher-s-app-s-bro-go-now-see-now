@@ -99,12 +99,31 @@ object SchoolIntentActions {
     }
 
     fun sendSmsApp(context: Context, phone: String, message: String) {
-        val clean = cleanDigits(phone)
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$clean")).apply {
+        sendBulkSmsApp(context, listOf(phone), message)
+    }
+
+    fun sendBulkSmsApp(context: Context, phones: List<String>, message: String) {
+        val cleaned = phones.map(::cleanDigits).filter { it.length >= 6 }.distinct()
+        val uriString = if (cleaned.isEmpty()) "smsto:" else "smsto:${cleaned.joinToString(";")}"
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(uriString)).apply {
             putExtra("sms_body", message)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    fun sharePlainText(context: Context, subject: String, text: String, chooserTitle: String = "শেয়ার করুন") {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
     }
 
     fun openWhatsApp(context: Context, phone: String?, message: String) {

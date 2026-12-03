@@ -43,10 +43,6 @@ class MainActivity : ComponentActivity() {
                 authGateViewModel.tryAutoSignIn(this@MainActivity)
             }
 
-            LaunchedEffect(latestIntentState) {
-                authGateViewModel.handleIncomingAuthIntent(latestIntentState)
-            }
-
             val firebaseUser = authState.firebaseUser
             val verifiedStaff = authState.verifiedStaff
 
@@ -61,9 +57,6 @@ class MainActivity : ComponentActivity() {
                         authState = authState,
                         isDarkTheme = effectiveDark,
                         onToggleTheme = { previewViewModel.toggleDarkTheme(systemDark) },
-                        onSendEmailLink = { authGateViewModel.sendEmailSignInLink(it) },
-                        onVerifyEmailLink = { email, link -> authGateViewModel.verifyPastedEmailLink(email, link) },
-                        onResetEmailLink = { authGateViewModel.resetEmailLink() },
                         onGoogleSignInClick = { authGateViewModel.signInWithGoogle(this@MainActivity) },
                         onDismissError = { authGateViewModel.clearError() },
                         modifier = Modifier.fillMaxSize()

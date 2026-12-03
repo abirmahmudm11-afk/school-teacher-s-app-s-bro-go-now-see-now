@@ -1,12 +1,17 @@
 {
-  "firestore": {
-    "database": "(default)",
-    "rules": "firestore.rules"
-  },
+  "firestore": [
+    {
+      "database": "ai-studio-android-schoolte-5a41f099-4667-4227-a629-9d798c6ad2a1",
+      "rules": "firestore.rules"
+    }
+  ],
   "emulators": {
     "firestore": {
+      "host": "127.0.0.1",
       "port": 8085
     },
-    "singleProjectMode": true
+    "ui": {
+      "enabled": false
+    }
   }
 }

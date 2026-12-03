@@ -3,6 +3,7 @@ package com.example
 import com.example.model.AppThemeMode
 import com.example.model.FirestoreUserRole
 import com.example.model.MarkEntryRow
+import com.example.model.SubScreen
 import com.example.model.UserRole
 import com.example.security.DashboardRoute
 import com.example.security.RbacPermission
@@ -57,6 +58,9 @@ class ExampleUnitTest {
         assertFalse(RoleManager.hasPermission(UserRole.STUDENT, RbacPermission.COLLECT_FEES, emptyMap()))
         assertFalse(RoleManager.hasPermission(UserRole.ACCOUNTANT, RbacPermission.MANAGE_TEACHERS, emptyMap()))
         assertTrue(RoleManager.hasPermission(UserRole.ACCOUNTANT, RbacPermission.COLLECT_FEES, emptyMap()))
+        assertTrue(RoleManager.canOpenSubScreen(UserRole.SUPER_ADMIN, SubScreen.ABOUT))
+        assertTrue(RoleManager.canOpenSubScreen(UserRole.TEACHER, SubScreen.ABOUT))
+        assertTrue(RoleManager.canOpenSubScreen(UserRole.STUDENT, SubScreen.ABOUT))
     }
 
     @Test

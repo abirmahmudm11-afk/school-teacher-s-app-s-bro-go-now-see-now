@@ -40,12 +40,11 @@ fun AttendanceScreen(
     onSetStudentAttendance: (String, AttendanceStatus) -> Unit,
     onMarkAll: (List<String>, AttendanceStatus) -> Unit,
     onSaveAttendance: () -> Unit,
-    onSendAbsentSms: (Int) -> Unit,
+    onSendAbsentSms: (Int, String, List<String>) -> Unit,
     onUpdateTeacherAttendance: (String, AttendanceStatus) -> Unit,
     onMarkTeacherCheckOut: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedClass by remember { mutableStateOf("সকল শ্রেণি") }
@@ -503,14 +502,9 @@ fun AttendanceScreen(
             confirmButton = {
                 Button(onClick = {
                     showSmsConfirmDialog = false
-                    onSendAbsentSms(absentStudents.size)
-                    absentStudents.firstOrNull()?.let { firstAbsent ->
-                        SchoolIntentActions.sendSmsApp(
-                            context,
-                            firstAbsent.guardianMobile,
-                            "${state.schoolProfile.nameBn}: আপনার সন্তান ${firstAbsent.nameBn} আজ বিদ্যালয়ে অনুপস্থিত রয়েছে।"
-                        )
-                    }
+                    val phones = absentStudents.map { it.guardianMobile }.filter { it.isNotBlank() }
+                    val msg = "${state.schoolProfile.nameBn}: আপনার সন্তান আজ (${state.selectedAttendanceDateLabel}) বিদ্যালয়ে অনুপস্থিত রয়েছে।"
+                    onSendAbsentSms(absentStudents.size, msg, phones)
                 }) { Text("SMS পাঠান") }
             },
             dismissButton = {

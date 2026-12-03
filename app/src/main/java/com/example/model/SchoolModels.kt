@@ -126,7 +126,8 @@ enum class SubScreen(val titleBn: String) {
     NOTICE_SMS("নোটিশ ও এসএমএস"),
     REPORTS_HUB("সকল রিপোর্ট ও এক্সপোর্ট"),
     SETTINGS_PERMISSIONS("প্রতিষ্ঠান সেটিংস ও অনুমতি"),
-    SYNC_QUEUE("অফলাইন ও সিঙ্ক স্ট্যাটাস")
+    SYNC_QUEUE("অফলাইন ও সিঙ্ক স্ট্যাটাস"),
+    ABOUT("অ্যাপ সম্পর্কে")
 }
 
 enum class AttendanceStatus(val labelBn: String) {

@@ -33,6 +33,7 @@ service cloud.firestore {
 
     function isBootstrapAdmin() {
       return isEmailVerified() && callerEmail() in [
+        'abirmahmudm116@gmail.com',
         'abirmahmudm11@gmail.com',
         'astrax27020@gmail.com'
       ];

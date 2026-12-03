@@ -11,14 +11,18 @@ import com.example.data.repository.SchoolRepository
 import com.example.model.*
 import com.example.security.RbacPermission
 import com.example.security.RoleManager
+import com.example.util.SchoolBackupEngine
 import com.example.util.SchoolDateUtil
 import com.example.util.SchoolDocumentEngine
+import com.example.util.SchoolIntentActions
 import com.example.util.SchoolMediaHelper
+import com.example.util.SchoolSmsGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -66,6 +70,8 @@ data class SchoolUiState(
     val admissionFeePerClass: Map<String, Int> = emptyMap(),
     val examFeePerClass: Map<String, Int> = emptyMap(),
     val customPermissions: Map<String, Boolean> = emptyMap(),
+    val smsGatewayUrl: String = "",
+    val publicResultBaseUrl: String = "",
     val activeDocumentPreview: DocumentPreviewData? = null,
     val snackbarMessage: String? = null
 )
@@ -228,6 +234,8 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
                         var published = cur.isResultPublished
                         var themeMode = cur.themeMode
                         var dark = cur.isDarkTheme
+                        var smsGateway = cur.smsGatewayUrl
+                        var resultBase = cur.publicResultBaseUrl
                         settings.forEach { (k, v) ->
                             when {
                                 k.startsWith("CLASS_") -> {
@@ -276,6 +284,8 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
                                     configs[cls] = existing.copy(shift = v)
                                 }
                                 k == "RESULT_PUBLISHED" -> published = v.toBoolean()
+                                k == "SMS_GATEWAY_URL" -> smsGateway = v
+                                k == "RESULT_BASE_URL" -> resultBase = v
                                 k == "DARK_THEME" -> {
                                     themeMode = when (v.uppercase()) {
                                         "SYSTEM" -> AppThemeMode.SYSTEM
@@ -295,6 +305,8 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
                             examFeePerClass = exFees,
                             customPermissions = perms,
                             isResultPublished = published,
+                            smsGatewayUrl = smsGateway,
+                            publicResultBaseUrl = resultBase,
                             themeMode = themeMode,
                             isDarkTheme = dark
                         )
@@ -331,9 +343,12 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
             val seed = _uiState.value
             viewModelScope.launch {
                 if (role == UserRole.SUPER_ADMIN || role == UserRole.PRINCIPAL) {
+                    val seededUsers = seed.cachedUsers.ifEmpty {
+                        runCatching { repository.usersFlow.first() }.getOrDefault(emptyList())
+                    }
                     remoteDataSource.ensureCloudBaselineIfEmpty(
                         school = seed.schoolProfile,
-                        users = seed.cachedUsers,
+                        users = seededUsers,
                         resultPublished = seed.isResultPublished
                     )
                 }
@@ -1019,6 +1034,12 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         }
         val state = _uiState.value
         val id = "EXM-${System.currentTimeMillis() % 100000}"
+        val baseUrl = state.publicResultBaseUrl.trim().trimEnd('/')
+        val link = if (baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) {
+            "$baseUrl?exam=$id"
+        } else {
+            "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=$academicYear&exam=$id"
+        }
         val exam = ExamRecord(
             id = id,
             examName = name.trim(),
@@ -1027,7 +1048,7 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
             className = className,
             examDateBn = dateBn.ifBlank { SchoolDateUtil.todayBnSlash() },
             status = "DRAFT",
-            resultLink = "schoolmanage://result?exam=$id",
+            resultLink = link,
             linkActive = true
         )
         viewModelScope.launch {
@@ -1046,7 +1067,13 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         val targetExam = if (examId != null) state.exams.find { it.id == examId } else state.exams.firstOrNull()
         if (targetExam != null) {
             val nextStatus = if (targetExam.isPublished) "DRAFT" else "PUBLISHED"
-            val shareLink = targetExam.resultLink.ifBlank { "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${targetExam.academicYear}&exam=${targetExam.id}" }
+            val baseUrl = state.publicResultBaseUrl.trim().trimEnd('/')
+            val fallbackLink = if (baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) {
+                "$baseUrl?exam=${targetExam.id}"
+            } else {
+                "schoolmanage://result?eiin=${state.schoolProfile.eiin}&year=${targetExam.academicYear}&exam=${targetExam.id}"
+            }
+            val shareLink = targetExam.resultLink.ifBlank { fallbackLink }
             val updated = targetExam.copy(
                 status = nextStatus,
                 resultLink = shareLink
@@ -1297,10 +1324,124 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
         showMessage("নোটিশ মুছে ফেলা হয়েছে")
     }
 
-    fun sendSmsTemplate(template: String, recipient: String, count: Int, messageBody: String = "") {
-        val item = SmsLogItem("SMS-${System.currentTimeMillis() % 100000}", template, recipient, messageBody, count, "SMS অ্যাপ প্রস্তুত", SchoolDateUtil.currentTimeBn())
-        viewModelScope.launch { repository.saveSmsLog(item) }
-        showMessage("${count.toBn()} জন অভিভাবককে '$template' এসএমএস লগ সংরক্ষিত")
+    fun sendSmsTemplate(
+        template: String,
+        recipient: String,
+        count: Int,
+        messageBody: String = "",
+        targetPhones: List<String> = emptyList()
+    ) {
+        val state = _uiState.value
+        val gateway = state.smsGatewayUrl.trim()
+        val hasGateway = (gateway.startsWith("https://") || gateway.startsWith("http://")) && targetPhones.isNotEmpty() && !state.isOffline
+        if (hasGateway && messageBody.isNotBlank()) {
+            viewModelScope.launch {
+                val res = SchoolSmsGateway.dispatchBulk(gateway, targetPhones, messageBody)
+                val statusLabel = if (res.succeeded > 0) {
+                    "গেটওয়েতে প্রেরিত (${res.succeeded.toBn()}/${res.attempted.toBn()})"
+                } else {
+                    "গেটওয়ে ব্যর্থ: ${res.firstError ?: "ত্রুটি"}"
+                }
+                val item = SmsLogItem(
+                    id = "SMS-${System.currentTimeMillis() % 100000}",
+                    templateBn = template,
+                    recipientBn = recipient,
+                    messageBody = messageBody,
+                    count = res.succeeded.takeIf { it > 0 } ?: count,
+                    statusBn = statusLabel,
+                    timeBn = SchoolDateUtil.currentTimeBn()
+                )
+                repository.saveSmsLog(item)
+                if (res.succeeded > 0) {
+                    showMessage("SMS গেটওয়ের মাধ্যমে ${res.succeeded.toBn()} জনে পাঠানো হয়েছে")
+                } else {
+                    SchoolIntentActions.sendBulkSmsApp(getApplication(), targetPhones, messageBody)
+                    showMessage("গেটওয়ে ব্যর্থ (${res.firstError ?: "ত্রুটি"}) — ডিভাইস SMS অ্যাপ খোলা হয়েছে")
+                }
+            }
+        } else {
+            val item = SmsLogItem("SMS-${System.currentTimeMillis() % 100000}", template, recipient, messageBody, count, "SMS অ্যাপ প্রস্তুত", SchoolDateUtil.currentTimeBn())
+            viewModelScope.launch { repository.saveSmsLog(item) }
+            if (targetPhones.isNotEmpty() && messageBody.isNotBlank()) {
+                SchoolIntentActions.sendBulkSmsApp(getApplication(), targetPhones, messageBody)
+            }
+            showMessage("${count.toBn()} জন অভিভাবকের জন্য '$template' SMS প্রস্তুত")
+        }
+    }
+
+    fun updateIntegrationSettings(smsGatewayUrl: String, publicResultBaseUrl: String) {
+        val cleanSms = smsGatewayUrl.trim()
+        val cleanResult = publicResultBaseUrl.trim()
+        val state = _uiState.value
+        viewModelScope.launch {
+            repository.saveSetting("SMS_GATEWAY_URL", cleanSms)
+            repository.saveSetting("RESULT_BASE_URL", cleanResult)
+            if (!state.isOffline) {
+                remoteDataSource.upsertSetting("SMS_GATEWAY_URL", cleanSms)
+                remoteDataSource.upsertSetting("RESULT_BASE_URL", cleanResult)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                smsGatewayUrl = cleanSms,
+                publicResultBaseUrl = cleanResult,
+                snackbarMessage = "SMS গেটওয়ে ও পোর্টাল লিংক সেটিংস সংরক্ষিত হয়েছে"
+            )
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val settingsMap = repository.settingsFlow.first()
+                    val json = SchoolBackupEngine.exportToJson(state, settingsMap)
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("ফাইলে লেখা সম্ভব হয়নি")
+                }
+            }
+            result.onSuccess {
+                showMessage("সম্পূর্ণ স্কুল ডাটা ব্যাকআপ (.json) সংরক্ষিত হয়েছে")
+            }.onFailure {
+                showMessage("ব্যাকআপ সংরক্ষণ ব্যর্থ: ${it.localizedMessage}")
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("ফাইল পড়া সম্ভব হয়নি")
+                    SchoolBackupEngine.importFromJson(raw).getOrThrow()
+                }
+            }
+            parsed.onSuccess { data ->
+                repository.restoreBackup(data)
+                if (!state.isOffline) {
+                    remoteDataSource.upsertSchool(data.schoolProfile, state.isResultPublished)
+                    data.staffUsers.forEach { if (it.email.isNotBlank()) remoteDataSource.upsertAuthorizedStaff(it) }
+                    data.students.forEach { remoteDataSource.upsertStudent(it) }
+                    data.teachers.forEach { remoteDataSource.upsertTeacher(it) }
+                    data.exams.forEach { remoteDataSource.upsertExam(it) }
+                    data.receipts.forEach { remoteDataSource.upsertFeeReceipt(it) }
+                    if (data.marks.isNotEmpty()) remoteDataSource.upsertMarks(data.marks, state.isResultPublished)
+                    data.notices.forEach { remoteDataSource.upsertNotice(it) }
+                    data.routineSlots.forEach { remoteDataSource.upsertRoutineSlot(it) }
+                    data.questions.forEachIndexed { idx, q -> remoteDataSource.upsertQuestion(q, idx) }
+                    if (data.attendanceRecords.isNotEmpty()) remoteDataSource.upsertAttendanceBatch(data.attendanceRecords)
+                    data.certificates.forEach { remoteDataSource.upsertCertificate(it) }
+                }
+                showMessage("ব্যাকআপ থেকে ${data.students.size.toBn()} শিক্ষার্থী ও ${data.teachers.size.toBn()} শিক্ষক রিস্টোর হয়েছে")
+            }.onFailure {
+                showMessage("ব্যাকআপ রিস্টোর ব্যর্থ: ${it.localizedMessage}")
+            }
+        }
     }
 
     fun toggleClassEnabled(className: String) {
@@ -1378,6 +1519,12 @@ class SchoolUiViewModel(application: Application) : AndroidViewModel(application
                 remoteDataSource.upsertAttendanceBatch(state.allAttendanceRecords)
             }
             state.certificates.forEach { remoteDataSource.upsertCertificate(it) }
+            if (state.smsGatewayUrl.isNotBlank()) {
+                remoteDataSource.upsertSetting("SMS_GATEWAY_URL", state.smsGatewayUrl)
+            }
+            if (state.publicResultBaseUrl.isNotBlank()) {
+                remoteDataSource.upsertSetting("RESULT_BASE_URL", state.publicResultBaseUrl)
+            }
         }
         _uiState.update { cur ->
             cur.copy(

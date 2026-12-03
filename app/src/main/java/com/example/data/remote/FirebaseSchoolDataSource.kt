@@ -61,6 +61,7 @@ class FirebaseSchoolDataSource(private val context: Context) {
         const val DEFAULT_SCHOOL_ID = "SCH-DHAKA-108421"
 
         val BOOTSTRAP_ADMIN_EMAILS = setOf(
+            "abirmahmudm116@gmail.com",
             "abirmahmudm11@gmail.com",
             "astrax27020@gmail.com"
         )
@@ -117,48 +118,6 @@ class FirebaseSchoolDataSource(private val context: Context) {
 
         return try {
             var fetchError: Exception? = null
-            val userDocSnap = try {
-                db.collection("users").document(firebaseUser.uid).get().await()
-            } catch (err: Exception) {
-                if (err is CancellationException) throw err
-                handleFirestoreError(err, FirestoreOperationType.GET, "users/${firebaseUser.uid}")
-                null
-            }
-
-            if (userDocSnap != null && userDocSnap.exists()) {
-                val active = userDocSnap.getBoolean("isActive") ?: true
-                if (!active) {
-                    return Result.failure(UnauthorizedStaffException(email))
-                }
-                val rawRoleCode = userDocSnap.getString("roleCode")
-                    ?: userDocSnap.getString("role")
-                    ?: RoleManager.ROLE_TEACHER
-                val role = RoleManager.fromRoleConstant(rawRoleCode)
-                val fullName = userDocSnap.getString("displayName")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
-                    ?: role.staffNameBn
-                val classes = (userDocSnap.get("assignedClasses") as? List<*>)
-                    ?.mapNotNull { it?.toString() }
-                    ?.joinToString(",")
-                    .orEmpty()
-                val linkedStudentId = userDocSnap.getString("studentId").orEmpty()
-                return Result.success(
-                    UserEntity(
-                        userId = linkedStudentId.ifBlank { "USR-${email.hashCode().and(0xFFFF)}" },
-                        schoolId = userDocSnap.getString("schoolId") ?: DEFAULT_SCHOOL_ID,
-                        fullNameBn = fullName,
-                        designationBn = role.designationBn,
-                        mobile = "",
-                        email = email,
-                        roleCode = RoleManager.roleConstantFor(role),
-                        isActive = true,
-                        assignedClassesCsv = classes.ifBlank { if (role == UserRole.STUDENT) "" else "সকল শ্রেণি" },
-                        passwordHash = ""
-                    )
-                )
-            }
-
             val staffRef = db.collection("authorized_staff").document(email)
             val snap = try {
                 staffRef.get().await()
@@ -202,6 +161,49 @@ class FirebaseSchoolDataSource(private val context: Context) {
                 )
                 upsertUserProfile(firebaseUser, resolved)
                 return Result.success(resolved)
+            }
+
+            val userDocSnap = try {
+                db.collection("users").document(firebaseUser.uid).get().await()
+            } catch (err: Exception) {
+                if (err is CancellationException) throw err
+                if (fetchError == null) fetchError = err
+                handleFirestoreError(err, FirestoreOperationType.GET, "users/${firebaseUser.uid}")
+                null
+            }
+
+            if (userDocSnap != null && userDocSnap.exists()) {
+                val active = userDocSnap.getBoolean("isActive") ?: true
+                if (!active) {
+                    return Result.failure(UnauthorizedStaffException(email))
+                }
+                val rawRoleCode = userDocSnap.getString("roleCode")
+                    ?: userDocSnap.getString("role")
+                    ?: RoleManager.ROLE_TEACHER
+                val role = RoleManager.fromRoleConstant(rawRoleCode)
+                val fullName = userDocSnap.getString("displayName")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
+                    ?: role.staffNameBn
+                val classes = (userDocSnap.get("assignedClasses") as? List<*>)
+                    ?.mapNotNull { it?.toString() }
+                    ?.joinToString(",")
+                    .orEmpty()
+                val linkedStudentId = userDocSnap.getString("studentId").orEmpty()
+                return Result.success(
+                    UserEntity(
+                        userId = linkedStudentId.ifBlank { "USR-${email.hashCode().and(0xFFFF)}" },
+                        schoolId = userDocSnap.getString("schoolId") ?: DEFAULT_SCHOOL_ID,
+                        fullNameBn = fullName,
+                        designationBn = role.designationBn,
+                        mobile = "",
+                        email = email,
+                        roleCode = RoleManager.roleConstantFor(role),
+                        isActive = true,
+                        assignedClassesCsv = classes.ifBlank { if (role == UserRole.STUDENT) "" else "সকল শ্রেণি" },
+                        passwordHash = ""
+                    )
+                )
             }
 
             if (email in BOOTSTRAP_ADMIN_EMAILS) {

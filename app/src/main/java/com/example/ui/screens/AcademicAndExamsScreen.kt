@@ -85,6 +85,7 @@ fun MoreModulesHubScreen(
             add(ModuleTile(stringResource(R.string.settings_title), "লোগো, রোল ও অনুমতি", Icons.Rounded.Settings, AcademicAmber, SubScreen.SETTINGS_PERMISSIONS))
         }
         add(ModuleTile(stringResource(R.string.sync_queue_title), "Room লোকাল ড্রাফট ও সিঙ্ক", Icons.Rounded.CloudSync, StatusPresentGreen, SubScreen.SYNC_QUEUE))
+        add(ModuleTile(stringResource(R.string.about_title), "ভার্সন, গোপনীয়তা নীতি ও সাপোর্ট", Icons.Rounded.Info, SlateIndigo, SubScreen.ABOUT))
     }
 
     Column(
